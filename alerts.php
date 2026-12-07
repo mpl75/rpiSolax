@@ -81,6 +81,19 @@ if (($conf['evseHost'] ?? '') !== '') {
     }
 }
 
+// Logger bojleru zapisuje jen když zásuvka odpoví – výpadek tedy pokryje spadlou
+// službu i nedostupnou zásuvku. Rozepnuté relé (časování v Tuya) logování nezastaví.
+if (($config['boiler']['ip'] ?? '') !== '') {
+    $bo = lastSample($logDir . '/boiler/raw', $now);
+    $checks['boilerStale'] = [
+        'bad' => $bo === null || $now - (int)$bo[0] > STALE_S,
+        'on'  => ['Solax: logger bojleru nezapisuje', 'Žádný nový vzorek ze zásuvky bojleru déle než '
+                  . (STALE_S / 60) . ' min. Zkontroluj solax-boiler a zásuvku '
+                  . '(napájení, Wi-Fi, IP, local key po novém spárování).'],
+        'off' => ['Solax: logger bojleru zase zapisuje', 'Data ze zásuvky bojleru znovu přicházejí.'],
+    ];
+}
+
 // ---------- porovnání s posledním stavem a odeslání změn
 $stateFile = $logDir . '/alerts-state.json';
 $state     = json_decode((string)@file_get_contents($stateFile), true) ?: [];

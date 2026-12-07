@@ -117,6 +117,8 @@ async function refreshCurrent() {
         </span>
       </div>
     </div>
+    ${evseTile(ev)}
+    ${boilerTile(bo)}
     <div class="group">
       <h3>${icon('stridac', 'Střídač')}<span class="htitle">Střídač</span><span class="badge">${mode(s.inverterMode)}</span><span class="hmeta"><span class="htemp">${tempTxt(s.inverterTemp)}</span></span></h3>
       <div class="metrics">
@@ -140,8 +142,6 @@ async function refreshCurrent() {
         </span>
       </div>
     </div>
-    ${evseTile(ev)}
-    ${boilerTile(bo)}
     <div class="group">
       <h3>${icon('dum', 'Dům')}<span class="htitle">Dům</span></h3>
       <div class="metrics">

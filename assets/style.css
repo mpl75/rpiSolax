@@ -311,3 +311,13 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   /* menší odznak režimu, ať se hlavička střídače vejde na jeden řádek */
   .group h3 .badge { font-size: .6rem; padding: .02rem .3rem; }
 }
+
+/* Úzké okno (třetina monitoru i telefon): když je všech 7 dlaždic, jde poslední
+   trojice Střídač | Síť | Dům do jednoho řádku po třetinách – mají
+   jednosloupcovou patičku, která se vejde. Panely+Baterie a Auto+Bojler
+   zůstanou po dvou. */
+@media (max-width: 640px) {
+  .tiles > .group:nth-child(5):nth-last-child(3),
+  .tiles > .group:nth-child(6):nth-last-child(2),
+  .tiles > .group:nth-child(7):last-child { grid-column: span 2; }
+}

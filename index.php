@@ -56,6 +56,15 @@ const EVSE_FIELDS = [
     'sessionStart', 'sessionDuration', 'totalEnergy', 'temp', 'maxCurrent',
 ];
 
+// Sloupce CSV bojleru (logs/boiler/raw/) – musí sedět s BOILER_HEADER v boiler.php.
+const BOILER_FIELDS = [
+    'timestamp', 'power', 'current', 'voltage', 'switch', 'addEle', 'totalEnergy',
+];
+
+// Zařízení s vlastním logem v logs/<klíč>/: oba mají příkon [W] ve 2. sloupci
+// a rostoucí čítač totalEnergy [kWh], ze kterého se počítá spotřeba za den.
+const DEVICE_FIELDS = ['evse' => EVSE_FIELDS, 'boiler' => BOILER_FIELDS];
+
 // ---------- Auth tokeny (HMAC, podepsaná "zapamatuj si mě" cookie) ----------
 const TOKEN_TTL = 90 * 86400; // platnost tokenu (90 dní)
 
@@ -211,49 +220,49 @@ function rowToObj(array $fields, array $row): array {
     return $obj;
 }
 
-/** Poslední vzorek wallboxu + kolik kWh šlo do auta dnes (rozdíl celkového
- *  čítače proti prvnímu dnešnímu vzorku). null, když wallbox nic nezalogoval. */
-function evseCurrent(string $logDir): ?array {
+/** Poslední vzorek zařízení (wallbox/bojler) + kolik kWh spotřebovalo dnes.
+ *  null, když zařízení nic nezalogovalo. */
+function deviceCurrent(string $logDir, string $dev): ?array {
     $today = date('Y-m-d');
     foreach ([$today, date('Y-m-d', time() - 86400)] as $d) {
-        $file = "$logDir/evse/raw/$d.csv";
+        $file = "$logDir/$dev/raw/$d.csv";
         $last = lastRow($file);
         if ($last === null) continue;
-        $obj = rowToObj(EVSE_FIELDS, $last);
-        $obj['todayEnergy'] = $d === $today ? (evseDayEnergy($logDir, $d) ?? 0.0) : 0.0;
+        $obj = rowToObj(DEVICE_FIELDS[$dev], $last);
+        $obj['todayEnergy'] = $d === $today ? (deviceDayEnergy($logDir, $dev, $d) ?? 0.0) : 0.0;
         return $obj;
     }
     return null;
 }
 
-/** CSV wallboxu pro den: 10min agregát, když už existuje, jinak syrový 5s log. */
-function evseDayFile(string $logDir, string $date): string {
-    $agg = "$logDir/evse/agg/$date.csv";
-    return is_file($agg) ? $agg : "$logDir/evse/raw/$date.csv";
+/** CSV zařízení pro den: 10min agregát, když už existuje, jinak syrový log. */
+function deviceDayFile(string $logDir, string $dev, string $date): string {
+    $agg = "$logDir/$dev/agg/$date.csv";
+    return is_file($agg) ? $agg : "$logDir/$dev/raw/$date.csv";
 }
 
-/** Kolik kWh šlo do auta za den: rozdíl celkového čítače wallboxu mezi
+/** Kolik kWh zařízení spotřebovalo za den: rozdíl čítače totalEnergy mezi
  *  posledním vzorkem dne a posledním vzorkem předchozího dne (přesná hranice
  *  půlnoci i u agregátu, jehož první řádek je až konec prvního 10min okna).
  *  Bez předchozího dne se vezme první vzorek dne. null, když den nemá data. */
-function evseDayEnergy(string $logDir, string $date): ?float {
-    $last = lastRow(evseDayFile($logDir, $date));
+function deviceDayEnergy(string $logDir, string $dev, string $date): ?float {
+    $last = lastRow(deviceDayFile($logDir, $dev, $date));
     if ($last === null) return null;
-    $base = lastRow(evseDayFile($logDir, date('Y-m-d', strtotime($date . ' -1 day'))))
-        ?? firstRow(evseDayFile($logDir, $date));
-    $i = array_search('totalEnergy', EVSE_FIELDS, true);
+    $base = lastRow(deviceDayFile($logDir, $dev, date('Y-m-d', strtotime($date . ' -1 day'))))
+        ?? firstRow(deviceDayFile($logDir, $dev, $date));
+    $i = array_search('totalEnergy', DEVICE_FIELDS[$dev], true);
     if ($base === null || !isset($base[$i], $last[$i])) return null;
-    return round(max(0, $last[$i] - $base[$i]), 1);
+    return round(max(0, $last[$i] - $base[$i]), 2);
 }
 
-/** Výkon wallboxu přiřazený k časům vzorků střídače (sdílená osa grafu).
- *  Ke každému času vezme nejbližší předchozí vzorek wallboxu, nejvýš 30 s
- *  vzdálený; jinak null (mezera v křivce). null, když wallbox nic nemá. */
-function evsePowerSeries(string $logDir, array $ts, int $from, int $to, bool $tail): ?array {
+/** Příkon zařízení přiřazený k časům vzorků střídače (sdílená osa grafu).
+ *  Ke každému času vezme nejbližší předchozí vzorek zařízení, nejvýš 30 s
+ *  vzdálený; jinak null (mezera v křivce). null, když zařízení nic nemá. */
+function devicePowerSeries(string $logDir, string $dev, array $ts, int $from, int $to, bool $tail): ?array {
     $ev = [];
     for ($d = strtotime(date('Y-m-d', $from)); $d <= $to; $d += 86400) {
         // Živě čte syrový log od konce; historie preferuje 10min agregát
-        $f = $tail ? "$logDir/evse/raw/" . date('Y-m-d', $d) . '.csv' : evseDayFile($logDir, date('Y-m-d', $d));
+        $f = $tail ? "$logDir/$dev/raw/" . date('Y-m-d', $d) . '.csv' : deviceDayFile($logDir, $dev, date('Y-m-d', $d));
         if (!is_file($f)) continue;
         foreach ($tail ? tailRows($f, $from - 30) : readCsv($f) as $r) {
             if (isset($r[1])) $ev[] = [(int)$r[0], (int)$r[1]];
@@ -314,7 +323,8 @@ function handleApi(array $q, string $logDir): array {
                 break;
             }
         }
-        return ['ok' => true, 'sample' => $sample, 'evse' => evseCurrent($logDir)];
+        return ['ok' => true, 'sample' => $sample, 'evse' => deviceCurrent($logDir, 'evse'),
+                'boiler' => deviceCurrent($logDir, 'boiler')];
     }
 
     if ($api === 'series') {
@@ -374,13 +384,15 @@ function handleApi(array $q, string $logDir): array {
             }
         }
         $out = ['ok' => true, 'fields' => FIELDS, 'data' => $cols, 'count' => count($cols[0])];
-        // Wallbox: křivka výkonu jen pro Živě/Den (Týden/Měsíc výkonový graf nemá),
-        // energie do auta za den pro denní bilanci
-        if (!$step) {
-            $out['evsePower'] = evsePowerSeries($logDir, $cols[0], $from, $to, $range === 'live');
-        }
-        if ($range === 'day') {
-            $out['evseEnergy'] = evseDayEnergy($logDir, date('Y-m-d', $from));
+        // Wallbox a bojler: křivka příkonu jen pro Živě/Den (Týden/Měsíc výkonový
+        // graf nemá), spotřeba za den pro denní bilanci
+        foreach (array_keys(DEVICE_FIELDS) as $dev) {
+            if (!$step) {
+                $out[$dev . 'Power'] = devicePowerSeries($logDir, $dev, $cols[0], $from, $to, $range === 'live');
+            }
+            if ($range === 'day') {
+                $out[$dev . 'Energy'] = deviceDayEnergy($logDir, $dev, date('Y-m-d', $from));
+            }
         }
         return $out;
     }
@@ -406,7 +418,8 @@ function handleApi(array $q, string $logDir): array {
         // denní čítače střídače (kWh od půlnoci) – konečná hodnota dne; sloupce
         // kreslí výrobu a spotřebu, souhrnné dlaždice období sčítají všechny
         $counters = DAY_COUNTERS;
-        $ts = $evse = [];
+        $ts = [];
+        $dev = array_fill_keys(array_keys(DEVICE_FIELDS), []);
         $days = array_fill_keys($counters, []);
         for ($dd = $startD; $dd <= $endD; $dd = date('Y-m-d', strtotime($dd . ' +1 day'))) {
             $last = dayLastRow($logDir, $dd);
@@ -414,11 +427,13 @@ function handleApi(array $q, string $logDir): array {
             foreach ($counters as $c) {
                 $days[$c][] = $last !== null && isset($last[$fi[$c]]) ? $last[$fi[$c]] + 0 : null;
             }
-            $evse[] = evseDayEnergy($logDir, $dd);   // čte jen první a poslední řádek
+            foreach (array_keys($dev) as $k) {
+                $dev[$k][] = deviceDayEnergy($logDir, $k, $dd);   // čte jen první a poslední řádek
+            }
         }
         return ['ok' => true, 'ts' => $ts, 'production' => $days['totalProduction'],
                 'consumption' => $days['totalConsumption'], 'days' => $days,
-                'evse' => $evse, 'count' => count($ts)];
+                'evse' => $dev['evse'], 'boiler' => $dev['boiler'], 'count' => count($ts)];
     }
 
     if ($api === 'monthly') {
@@ -431,14 +446,15 @@ function handleApi(array $q, string $logDir): array {
         $today = date('Y-m-d');
         $fi    = array_flip(FIELDS);
 
-        $ts = $evse = [];
+        $ts = [];
+        $dev = array_fill_keys(array_keys(DEVICE_FIELDS), []);
         $months = array_fill_keys(DAY_COUNTERS, []);
         for ($i = 0; $i < 12; $i++) {
             $start = date('Y-m-01', strtotime("$first +$i months"));
             if ($start > $today) break;
             $end = min($today, date('Y-m-t', strtotime($start)));
             $sum = array_fill_keys(DAY_COUNTERS, null);
-            $ev  = null;
+            $devSum = array_fill_keys(array_keys(DEVICE_FIELDS), null);
             for ($dd = $start; $dd <= $end; $dd = date('Y-m-d', strtotime($dd . ' +1 day'))) {
                 $last = dayLastRow($logDir, $dd);
                 if ($last !== null) {
@@ -446,19 +462,23 @@ function handleApi(array $q, string $logDir): array {
                         if (isset($last[$fi[$c]])) $sum[$c] = ($sum[$c] ?? 0) + $last[$fi[$c]];
                     }
                 }
-                $e = evseDayEnergy($logDir, $dd);
-                if ($e !== null) $ev = ($ev ?? 0) + $e;
+                foreach (array_keys($devSum) as $k) {
+                    $e = deviceDayEnergy($logDir, $k, $dd);
+                    if ($e !== null) $devSum[$k] = ($devSum[$k] ?? 0) + $e;
+                }
             }
             $ts[] = strtotime($start);
             foreach (DAY_COUNTERS as $c) {
                 $months[$c][] = $sum[$c] === null ? null : round($sum[$c], 2);
             }
-            $evse[] = $ev === null ? null : round($ev, 1);
+            foreach ($devSum as $k => $v) {
+                $dev[$k][] = $v === null ? null : round($v, 1);
+            }
         }
         // stejný tvar jako 'daily' (sloupce + souhrnné dlaždice), jednotka = měsíc
         return ['ok' => true, 'unit' => 'month', 'ts' => $ts,
                 'production' => $months['totalProduction'], 'consumption' => $months['totalConsumption'],
-                'days' => $months, 'evse' => $evse, 'count' => count($ts)];
+                'days' => $months, 'evse' => $dev['evse'], 'boiler' => $dev['boiler'], 'count' => count($ts)];
     }
 
     return ['ok' => false, 'error' => 'unknown api'];
@@ -541,7 +561,8 @@ HTML;
 
 // Načte meze pro ukazatele (bary) ze solax.conf vedle index.php.
 function readConf(): array {
-    $limits = ['peak1' => 5000, 'peak2' => 5000, 'maxPower' => 10000, 'maxLoad' => 16000, 'batteryMinSoC' => 15];
+    $limits = ['peak1' => 5000, 'peak2' => 5000, 'maxPower' => 10000, 'maxLoad' => 16000, 'batteryMinSoC' => 15,
+               'boilerMax' => 3000];
     $f = __DIR__ . '/solax.conf';
     if (is_file($f)) {
         foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {

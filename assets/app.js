@@ -51,6 +51,8 @@ const ICONS = {
   dum: '<path d="M4 11 L12 4 L20 11"/><path d="M6 10 V20 H18 V10"/><path d="M10 20 V15 H14 V20"/>',
   // auto z boku s koly
   auto: '<path d="M5 16 H3 V12 L6 7 H15 L19 11 H21 V16 H19"/><line x1="9" y1="16" x2="15" y2="16"/><circle cx="7" cy="16" r="2"/><circle cx="17" cy="16" r="2"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="4" y1="11" x2="19" y2="11"/>',
+  // nádrž bojleru s plamínkem
+  bojler: '<rect x="6" y="2" width="12" height="17" rx="3"/><line x1="9" y1="19" x2="9" y2="22"/><line x1="15" y1="19" x2="15" y2="22"/><path d="M12 7 C10 9.5 9.5 11 10.3 12.6 A2 2 0 0 0 13.7 12.6 C14.5 11 14 9.5 12 7 Z"/>',
 };
 const icon = (name, label) =>
   `<svg class="hicon" viewBox="0 0 24 24" aria-hidden="true"><title>${label}</title>${ICONS[name]}</svg>`;
@@ -76,12 +78,13 @@ function fmtDur(h) {
 
 // ---------- živé dlaždice ----------
 async function refreshCurrent() {
-  let s, ev;
+  let s, ev, bo;
   try {
     const r = await fetch('?api=current', { cache: 'no-store' });
     const j = await r.json();
     s = j.sample;
     ev = j.evse;
+    bo = j.boiler;
   } catch (e) { setStatus('chyba spojení', 'stale'); return; }
 
   if (!s) { setStatus('zatím žádná data', 'stale'); return; }
@@ -138,6 +141,7 @@ async function refreshCurrent() {
       </div>
     </div>
     ${evseTile(ev)}
+    ${boilerTile(bo)}
     <div class="group">
       <h3>${icon('dum', 'Dům')}<span class="htitle">Dům</span></h3>
       <div class="metrics">
@@ -198,6 +202,33 @@ function evseTile(e) {
           <span>celk. <b>${kWh(e.totalEnergy).n}</b> kWh</span>
         </span>
         <span class="pcol right">${session}</span>
+      </div>
+    </div>`;
+}
+
+const BOILER_STALE_S = 60;   // logger bojleru vzorkuje po 10 s
+const BOILER_HEATING_W = 50; // nad tímhle příkonem bojler topí (pod ním jen klidový odběr)
+
+// Dlaždice „Bojler" (Tuya zásuvka). Badge: vypnuto = relé rozepnuté (časování),
+// nahřáto = relé sepnuté, ale termostat bojleru netopí.
+function boilerTile(b) {
+  if (!b) return '';
+  const stale = b.age > BOILER_STALE_S;
+  const heating = !stale && b.power > BOILER_HEATING_W;
+  const badge = stale ? 'offline' : !b.switch ? 'vypnuto' : heating ? 'topí' : 'nahřáto';
+  const meta = stale ? '' : `${heating ? `<span class="htemp">${b.current.toFixed(1).replace('.', ',')} A</span>` : ''}<span class="htemp">${Math.round(b.voltage)} V</span>`;
+  return `
+    <div class="group boiler${stale ? ' stale' : ''}">
+      <h3>${icon('bojler', 'Bojler')}<span class="htitle">Bojler</span><span class="badge">${badge}</span><span class="hmeta">${meta}</span></h3>
+      <div class="metrics">
+        ${row('příkon', W(stale ? null : b.power), { bar: bar(stale ? 0 : b.power, L.boilerMax), hl: true })}
+      </div>
+      <div class="pfoot">
+        <span class="pcol">
+          <span>dnes <b>${kWh(b.todayEnergy, 2).n}</b> kWh</span>
+          <span>celk. <b>${kWh(b.totalEnergy).n}</b> kWh</span>
+        </span>
+        <span class="pcol right"></span>
       </div>
     </div>`;
 }
@@ -411,15 +442,18 @@ async function loadSeries(range) {
   // Výkonový graf jen v režimech Živě/Den (v Týden/Měsíc je karta skrytá)
   if (range !== 'week' && range !== 'month') {
     // Auto = výkon wallboxu na ose střídače (null = bez dat → mezera v křivce)
+    // Bojler stejně (příkon Tuya zásuvky)
     const evse = d.evsePower || ts.map(() => null);
-    const pData = [ts, col('totalPower'), col('load'), col('batteryPower'), col('feedInPower'), evse];
+    const boiler = d.boilerPower || ts.map(() => null);
+    const pData = [ts, col('totalPower'), col('load'), col('batteryPower'), col('feedInPower'), evse, boiler];
     const pSeries = [
       {},
       { label: 'Panely', stroke: '#f5b301', width: 1.5 },
-      { label: 'Odběr', stroke: '#58a6ff', width: 1.5 },
+      { label: 'Odběr', stroke: '#4a8fdb', width: 1.5 },
       { label: 'Baterie', stroke: '#3fb950', width: 1.5 },
       { label: 'Síť', stroke: '#ff6b6b', width: 1.5 },
-      { label: 'Auto', stroke: '#bc8cff', width: 1.5 },
+      { label: 'Auto', stroke: '#a277e6', width: 1.5 },
+      { label: 'Bojler', stroke: '#c94a36', width: 1.5 },
     ];
     rebuild('chartPower', 'power', pData, pSeries);
   }
@@ -491,6 +525,7 @@ function dayBalanceHtml(d) {
   BAL_COUNTERS.forEach((c) => { v[c] = lv(c); });
   v.ssr = lv('totalConsumption') >= SSR_MIN_KWH ? lv('selfSufficiencyRate') : null;
   v.evse = d.evseEnergy;
+  v.boiler = d.boilerEnergy;
   return balanceHtml(v);
 }
 
@@ -502,6 +537,7 @@ function periodBalanceHtml(d) {
   BAL_COUNTERS.forEach((c) => { v[c] = sumVals(d.days[c] || []); });
   v.ssr = ssrOf(v.totalProductionInclBatt, v.totalGridOut, v.totalConsumption);
   v.evse = sumVals(d.evse || []);
+  v.boiler = sumVals(d.boiler || []);
   return balanceHtml(v);
 }
 
@@ -527,8 +563,12 @@ function balanceHtml(v) {
     ['Vybito', k(v.totalChargedOut), 'kWh'],
     ['Soběstačnost', v.ssr == null ? '–' : Math.round(v.ssr), '%'],
   ];
-  // období bez dat z wallboxu (před instalací) položku nemají
-  if (v.evse != null) items.splice(3, 0, ['Do auta', k(v.evse), 'kWh']);
+  // období bez dat z wallboxu/bojleru (před instalací) položku nemají; obojí
+  // je část spotřeby, proto hned za ní
+  const parts = [];
+  if (v.evse != null) parts.push(['Do auta', k(v.evse), 'kWh']);
+  if (v.boiler != null) parts.push(['Bojler', k(v.boiler), 'kWh']);
+  items.splice(3, 0, ...parts);
   return items.map(([l, x, u]) =>
     `<div class="bal-item"><span class="bal-label">${l}</span><span class="bal-val">${x}<small>${u}</small></span></div>`).join('');
 }
@@ -572,9 +612,11 @@ function renderDaily(d) {
   const need = isMonth ? MONTH_LABEL_PX : DAY_LABEL_PX;
   const step = slot > 0 ? ([1, 2, 3, 5, 7].find((s) => slot * s >= need) || 7) : 1;
 
-  // Auto je ČÁST spotřeby – vykreslí se jako fialový spodek modrého sloupce
-  // (výška celého sloupce = celá spotřeba). Jen když ho v období nějaký den má.
+  // Auto a bojler jsou ČÁST spotřeby – vykreslí se jako fialový spodek modrého
+  // sloupce a cihlově červený díl nad ním (výška celého sloupce = celá spotřeba).
+  // Jen když je v období nějaký den má.
   const ev = (d.evse || []).some((v) => v != null) ? d.evse : null;
+  const bo = (d.boiler || []).some((v) => v != null) ? d.boiler : null;
   const max = Math.max(1, ...d.production.map((v) => v || 0), ...d.consumption.map((v) => v || 0));
   const fmt = (v) => (v == null ? '–' : v.toFixed(1).replace('.', ','));
   const h = (v) => ((v || 0) / max * 100).toFixed(1);
@@ -582,12 +624,16 @@ function renderDaily(d) {
     const dt = new Date(t * 1000);
     const p = d.production[i], c = d.consumption[i];
     const e = ev && ev[i] > 0 && c > 0 ? Math.min(ev[i], c) : null;
+    const b = bo && bo[i] > 0 && c > (e || 0) ? Math.min(bo[i], c - (e || 0)) : null;
     // Rok: zkratka měsíce + jeho soběstačnost pod ní; tooltip s celým názvem měsíce
     const ssr = isMonth ? ssrOf(d.days.totalProductionInclBatt[i], d.days.totalGridOut[i], c) : null;
     const lbl = isMonth ? MONTH_SHORT[dt.getMonth()] : `${dt.getDate()}.${dt.getMonth() + 1}.`;
     const tipLbl = isMonth ? dt.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' }) : lbl;
-    const seg = e != null ? `<b style="height:${(e / c * 100).toFixed(1)}%"></b>` : '';
+    const pctOf = (x) => (x / c * 100).toFixed(1);
+    const seg = (e != null ? `<b style="height:${pctOf(e)}%"></b>` : '')
+      + (b != null ? `<b class="boiler" style="bottom:${pctOf(e || 0)}%;height:${pctOf(b)}%"></b>` : '');
     const tip = `${tipLbl} spotřeba ${fmt(c)} kWh` + (e != null ? `, z toho auto ${fmt(e)} kWh` : '')
+      + (b != null ? `, ${e != null ? '' : 'z toho '}bojler ${fmt(b)} kWh` : '')
       + (ssr != null ? `, soběstačnost ${Math.round(ssr)} %` : '');
     const label = i % step !== 0 ? '&nbsp;'
       : lbl + (isMonth ? `<small>${ssr == null ? '&nbsp;' : Math.round(ssr) + ' %'}</small>` : '');
@@ -597,9 +643,11 @@ function renderDaily(d) {
       `</div><span class="dlabel">${label}</span></div>`;
   }).join('');
   el.innerHTML =
+    // díly sloupce odspodu nahoru; modrá je zbytek spotřeby, jen když nějaký díl je
     `<div class="daily-legend"><span><i style="background:var(--accent)"></i>Výroba</span>` +
-    `<span><i style="background:var(--blue)"></i>Spotřeba</span>` +
-    (ev ? `<span><i style="background:var(--purple)"></i>z toho auto</span>` : '') + `</div>` +
+    (ev ? `<span><i style="background:var(--purple)"></i>Auto</span>` : '') +
+    (bo ? `<span><i style="background:var(--brick)"></i>Bojler</span>` : '') +
+    `<span><i style="background:var(--blue)"></i>${ev || bo ? 'Ostatní spotřeba' : 'Spotřeba'}</span></div>` +
     `<div class="daily">${bars}</div>`;
 }
 

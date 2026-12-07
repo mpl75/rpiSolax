@@ -14,5 +14,12 @@
       "server": "https://ntfy.sh",
       "topic": "REPLACE_WITH_RANDOM_TOPIC  (solax- + php -r 'echo bin2hex(random_bytes(12));')"
     }
+  },
+  "boiler": {
+    "ip": "192.168.1.50",
+    "deviceId": "REPLACE_WITH_TUYA_DEVICE_ID",
+    "localKey": "REPLACE_16_CHARS",
+    "version": "3.4",
+    "delay": 10
   }
 }

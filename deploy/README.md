@@ -17,9 +17,10 @@ solax.conf.sample     # VZOR configu skriptu (v gitu); reálný solax.conf je gi
 solax.sh              # logger (5s smyčka, TUI + volitelně log do CSV)
 solax-aggregate.sh    # denní agregace raw 5s -> 10min
 evse.php              # logger wallboxu Solax HAC (Modbus TCP, 5s -> logs/evse/raw/)
+boiler.php            # logger bojleru přes Tuya zásuvku (lokálně, 10s -> logs/boiler/raw/)
 alerts.php            # kontrola provozu každých 5 min -> upozornění přes ntfy
 lib.php               # sdílené pomocné funkce PHP skriptů
-systemd/              # 6 unit souborů
+systemd/              # 7 unit souborů
 deploy/               # tento návod + Apache snippet
 .htaccess             # zákaz přímého přístupu k .json/.csv/.conf/.sh
 ```
@@ -84,6 +85,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now solax-evse.service
 journalctl -u solax-evse -n 20 --no-pager
 ls /var/www/html/rpiSolax/logs/evse/raw/   # dnešní .csv wallboxu
+```
+
+Volitelně logger bojleru přes chytrou zásuvku Tuya s měřením (protokol 3.4).
+V `config.json` potřebuje sekci `boiler`: `ip` (pevná adresa v LAN), `deviceId`
+a `localKey` (jednorázově z iot.tuya.com → Cloud → API Explorer → Query Device
+Details; po novém spárování zásuvky se klíč změní). Zásuvku jen čte, nepřepíná.
+```bash
+sudo cp /var/www/html/rpiSolax/systemd/solax-boiler.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now solax-boiler.service
+journalctl -u solax-boiler -n 20 --no-pager
+ls /var/www/html/rpiSolax/logs/boiler/raw/   # dnešní .csv bojleru
 ```
 
 Upozornění do mobilu (ntfy). V `config.json` je `notify.ntfy` s náhodným

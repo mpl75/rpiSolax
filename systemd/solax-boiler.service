@@ -1,0 +1,18 @@
+[Unit]
+Description=Solax boiler logger (Tuya plug, local protocol 3.4, vzorkování 10 s -> CSV)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/html/rpiSolax
+ExecStart=/usr/bin/php /var/www/html/rpiSolax/boiler.php
+Restart=always
+RestartSec=10
+# IP, localKey a interval zásuvky se čtou z config.json ("boiler"), log/logdir ze solax.conf.
+# Výpadek spojení se zásuvkou službu neshodí – jen se jednou zapíše do journalu
+# a logger zkouší dál.
+
+[Install]
+WantedBy=multi-user.target

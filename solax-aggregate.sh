@@ -3,9 +3,9 @@
 # Agregace syrových 5s logů do 10minutových záznamů.
 # Spouští se 1×/den (systemd timer). Soubory starší než `keepDays` dní
 # (kromě dneška) sloučí do 10min oken a původní syrový soubor zazipuje.
-# Zpracuje logy střídače (logs/raw -> logs/agg) i wallboxu
-# (logs/evse/raw -> logs/evse/agg); okna začínají na stejných časech,
-# takže křivky v grafu sedí na sebe.
+# Zpracuje logy střídače (logs/raw -> logs/agg), wallboxu
+# (logs/evse/raw -> logs/evse/agg) i bojleru (logs/boiler/raw -> logs/boiler/agg);
+# okna začínají na stejných časech, takže křivky v grafu sedí na sebe.
 #
 # Pravidla agregace v 10min okně – střídač:
 #   - okamžité výkony (W)        -> průměr  (pv, total, feedIn, load, battery, inverter)
@@ -16,6 +16,9 @@
 # Wallbox:
 #   - výkony, proudy, napětí, teplota                       -> průměr
 #   - stav, energie/začátek/délka nabití, celkem kWh, max A -> poslední hodnota
+# Bojler:
+#   - příkon, proud, napětí                   -> průměr
+#   - sepnutí, přírůstek DP17, integrované kWh -> poslední hodnota
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/solax.conf"
@@ -26,6 +29,8 @@ keepDays=${keepDays:-1}   # kolik celých předešlých dní nechat v 5s granula
 HEADER="timestamp,pv1Power,pv2Power,totalPower,totalProduction,totalProductionInclBatt,feedInPower,totalGridIn,totalGridOut,load,batteryPower,totalChargedIn,totalChargedOut,batterySoC,batteryCap,batteryTemp,inverterTemp,inverterPower,totalConsumption,selfSufficiencyRate,inverterMode,batteryMode"
 # musí sedět s EVSE_HEADER v evse.php
 EVSE_HEADER="timestamp,power,powerL1,powerL2,powerL3,currentL1,currentL2,currentL3,voltageL1,voltageL2,voltageL3,state,sessionEnergy,sessionStart,sessionDuration,totalEnergy,temp,maxCurrent"
+# musí sedět s BOILER_HEADER v boiler.php
+BOILER_HEADER="timestamp,power,current,voltage,switch,addEle,totalEnergy"
 
 # --- střídač (22 sloupců) ---
 AWK_INVERTER='
@@ -90,6 +95,27 @@ AWK_EVSE='
   END { flush() }
 '
 
+# --- bojler (7 sloupců) ---
+AWK_BOILER='
+  function round(x){ return (x>=0) ? int(x+0.5) : -int(-x+0.5) }
+  function flush(){
+    if (n==0) return
+    printf "%d,%d,%.3f,%.1f,%s,%s,%s\n", cur, round(s2/n), s3/n, s4/n, l5, l6, l7
+    n=0; s2=s3=s4=0
+  }
+  BEGIN { print hdr }
+  NR==1 { next }
+  NF<7 { next }
+  {
+    b = int($1/600)*600
+    if (n>0 && b!=cur) flush()
+    cur=b; n++
+    s2+=$2; s3+=$3; s4+=$4
+    l5=$5; l6=$6; l7=$7
+  }
+  END { flush() }
+'
+
 # Převod data YYYY-MM-DD na epoch (lokální půlnoc), kompatibilní s Linuxem i macOS.
 toEpoch() {
   date -d "$1" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$1" +%s 2>/dev/null
@@ -131,5 +157,6 @@ aggregateDir() {
 
 aggregateDir "$logdir/raw" "$logdir/agg" "$HEADER" "$AWK_INVERTER"
 aggregateDir "$logdir/evse/raw" "$logdir/evse/agg" "$EVSE_HEADER" "$AWK_EVSE"
+aggregateDir "$logdir/boiler/raw" "$logdir/boiler/agg" "$BOILER_HEADER" "$AWK_BOILER"
 
 echo "Hotovo. Zpracováno souborů: $count"

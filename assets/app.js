@@ -54,8 +54,13 @@ const ICONS = {
   // nádrž bojleru s plamínkem
   bojler: '<rect x="6" y="2" width="12" height="17" rx="3"/><line x1="9" y1="19" x2="9" y2="22"/><line x1="15" y1="19" x2="15" y2="22"/><path d="M12 7 C10 9.5 9.5 11 10.3 12.6 A2 2 0 0 0 13.7 12.6 C14.5 11 14 9.5 12 7 Z"/>',
 };
+// Barva ikony = barva téhož toku v grafech; Střídač nemá vlastní křivku, zůstává neutrální
+const ICON_COLORS = {
+  panely: '--accent', baterie: '--green', stridac: '--text', sit: '--red',
+  dum: '--blue', auto: '--purple', bojler: '--brick',
+};
 const icon = (name, label) =>
-  `<svg class="hicon" viewBox="0 0 24 24" aria-hidden="true"><title>${label}</title>${ICONS[name]}</svg>`;
+  `<svg class="hicon" style="color:var(${ICON_COLORS[name]})" viewBox="0 0 24 24" aria-hidden="true"><title>${label}</title>${ICONS[name]}</svg>`;
 
 // Odhad času do plna / do vybití (k rezervě L.batteryMinSoC). Vrací {label,n} nebo null.
 function batteryEta(s) {
@@ -182,7 +187,7 @@ function evseTile(e) {
   const cur = [e.currentL1, e.currentL2, e.currentL3];
   const maxA = Math.max(...cur);
   const phases = cur.filter((a) => a > 0.5).length;
-  const badge = stale ? 'offline'
+  const badge = stale ? 'Offline'
     : (EVSE_STATE[e.state] ?? '?') + (charging && phases ? ` · ${phases}f` : '');
   const amps = charging ? `<span class="htemp">${maxA.toFixed(1).replace('.', ',')} / ${Math.round(e.maxCurrent)} A</span>` : '';
   const session = charging
@@ -215,7 +220,7 @@ function boilerTile(b) {
   if (!b) return '';
   const stale = b.age > BOILER_STALE_S;
   const heating = !stale && b.power > BOILER_HEATING_W;
-  const badge = stale ? 'offline' : !b.switch ? 'vypnuto' : heating ? 'topí' : 'nahřáto';
+  const badge = stale ? 'Offline' : !b.switch ? 'Vypnuto' : heating ? 'Topí' : 'Nahřáto';
   const meta = stale ? '' : `${heating ? `<span class="htemp">${b.current.toFixed(1).replace('.', ',')} A</span>` : ''}<span class="htemp">${Math.round(b.voltage)} V</span>`;
   return `
     <div class="group boiler${stale ? ' stale' : ''}">
@@ -228,9 +233,22 @@ function boilerTile(b) {
           <span>dnes <b>${kWh(b.todayEnergy, 2).n}</b> kWh</span>
           <span>celk. <b>${kWh(b.totalEnergy).n}</b> kWh</span>
         </span>
-        <span class="pcol right"></span>
+        <span class="pcol right">${boilerPlan(b.plan)}</span>
       </div>
     </div>`;
+}
+
+// Příští přepnutí podle plánu HDO (spíná boiler.php): „vypne 12:00", „zapne zítra 10:00"
+function boilerPlan(p) {
+  if (!p) return '';
+  if (p.expired) return '<span>plán HDO vypršel</span>';
+  const t = new Date(p.next * 1000);
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const day = t.toDateString() === today.toDateString() ? ''
+    : t.toDateString() === tomorrow.toDateString() ? 'zítra ' : `${t.getDate()}.${t.getMonth() + 1}. `;
+  const hm = `${t.getHours()}:${pad2(t.getMinutes())}`;
+  return `<span>${p.on ? 'vypne' : 'zapne'} <b>${day}${hm}</b></span>`;
 }
 
 const bar = (v, max) => Math.max(0, Math.min(100, ((v || 0) / max) * 100)).toFixed(0);

@@ -23,6 +23,7 @@ const ZERO_TO_H      = 14;
 const ZERO_WINDOW_S  = 3600;       // výroba 0 W souvisle aspoň hodinu
 const INVERTER_FAULT = 4;          // inverterMode „Permanent Fault"
 const EVSE_FAULT     = 4;          // stav wallboxu „Faulted"
+const HDO_NOTICE_S   = 30 * 86400; // upozornit měsíc před koncem platnosti plánu HDO
 
 $config = json_decode((string)@file_get_contents(__DIR__ . '/config.json'), true) ?: [];
 $conf   = readShellConf(__DIR__ . '/solax.conf');
@@ -82,7 +83,7 @@ if (($conf['evseHost'] ?? '') !== '') {
 }
 
 // Logger bojleru zapisuje jen když zásuvka odpoví – výpadek tedy pokryje spadlou
-// službu i nedostupnou zásuvku. Rozepnuté relé (časování v Tuya) logování nezastaví.
+// službu i nedostupnou zásuvku. Rozepnuté relé (plán HDO) logování nezastaví.
 if (($config['boiler']['ip'] ?? '') !== '') {
     $bo = lastSample($logDir . '/boiler/raw', $now);
     $checks['boilerStale'] = [
@@ -91,6 +92,21 @@ if (($config['boiler']['ip'] ?? '') !== '') {
                   . (STALE_S / 60) . ' min. Zkontroluj solax-boiler a zásuvku '
                   . '(napájení, Wi-Fi, IP, local key po novém spárování).'],
         'off' => ['Solax: logger bojleru zase zapisuje', 'Data ze zásuvky bojleru znovu přicházejí.'],
+    ];
+}
+
+// Plán HDO má omezenou platnost (validUntil) – po ní boiler.php přestane spínat.
+// Upozornit s předstihem, ať se stihne zjistit a zapsat nový plán.
+$until = $config['boiler']['schedule']['validUntil'] ?? '';
+if ($until !== '') {
+    $end = strtotime($until . ' 23:59:59');
+    $checks['boilerSchedule'] = [
+        'bad' => $end === false || $end - $now < HDO_NOTICE_S,
+        'on'  => ['Solax: je potřeba aktualizovat HDO plán', 'Plán HDO pro bojler platí jen do '
+                  . ($end ? date('j. n. Y', $end) : '(neplatné datum)') . ', pak ho boiler.php přestane spínat. '
+                  . 'Zapiš nový do config.json → boiler.schedule a restartuj solax-boiler.'],
+        'off' => ['Solax: HDO plán aktualizován', 'Plán HDO pro bojler má novou platnost do '
+                  . ($end ? date('j. n. Y', $end) : '?') . '.'],
     ];
 }
 

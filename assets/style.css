@@ -68,8 +68,8 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   color: var(--muted);
 }
 .group h3 .hicon {
-  width: 1.15em;
-  height: 1.15em;
+  width: 1.4em;
+  height: 1.4em;
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -286,7 +286,7 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   .group h3 { flex-wrap: wrap; row-gap: .1rem; }
   /* v úzké kartě šetříme místo: zůstane jen ikona (název v <title> tooltipu) */
   .group h3 .htitle { display: none; }
-  .group h3 .hicon { width: 1.3em; height: 1.3em; }
+  .group h3 .hicon { width: 1.7em; height: 1.7em; }
   /* úzká karta: popisek 40 % (doprava), hodnota 20 % (doprava),
      jednotka 40 % (doleva) => hodnota sedí vizuálně na středu karty */
   .metrics {

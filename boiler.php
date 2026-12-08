@@ -1,9 +1,14 @@
 <?php
-// rpiSolax – logger bojleru přes chytrou zásuvku Tuya (lokální protokol 3.4, jen čtení).
+// rpiSolax – logger a časovač bojleru přes chytrou zásuvku Tuya (lokální protokol 3.4).
 // Běží jako služba (systemd/solax-boiler.service): drží se zásuvkou spojení v LAN,
 // každých `delay` sekund si vyžádá čerstvé měření a připíše řádek do
-// logs/boiler/raw/RRRR-MM-DD.csv. Zásuvku nikdy nepřepíná – časování zůstává v Tuya.
-// S log=0 (Mac) zapisovat nebude, jen vypíše hodnoty na terminál.
+// logs/boiler/raw/RRRR-MM-DD.csv.
+//
+// Spíná zásuvku podle plánu HDO (config.json → boiler.schedule, viz boilerScheduleAt
+// v lib.php). Přepíná jen při změně v plánu – ruční zásah z appky Tuya vydrží do
+// příští změny. Po startu loggeru (a po výpadku, během něhož změna proběhla) stav
+// srovná hned. Po validUntil plán neplatí a zásuvku nechá být.
+// S log=0 (Mac) zapisovat nebude ani přepínat, jen vypíše hodnoty na terminál.
 //
 // Spotřebu (totalEnergy) integruje logger sám z příkonu: zásuvka žádné souvislé
 // počítadlo kWh nemá (DP17 je jen přírůstek od posledního hlášení do cloudu).
@@ -17,7 +22,7 @@ declare(strict_types=1);
 // Jen z příkazové řádky – přes web by nekonečná smyčka držela Apache proces
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-require_once __DIR__ . '/lib.php';   // readShellConf, lastRow
+require_once __DIR__ . '/lib.php';   // readShellConf, lastRow, boilerScheduleAt
 
 // Pořadí sloupců – MUSÍ sedět s BOILER_FIELDS v index.php a solax-aggregate.sh
 const BOILER_HEADER = 'timestamp,power,current,voltage,switch,addEle,totalEnergy';
@@ -46,10 +51,25 @@ $total  = lastTotalEnergy($logDir . '/boiler');   // kWh, pokračuje po restartu
 $prev   = null;                                    // [timestamp, příkon W]
 $plug   = null;
 $failed = false;   // ať se výpadek do journalu hlásí jednou, ne každých 10 s
+$sched  = is_array($cfg['schedule'] ?? null) ? $cfg['schedule'] : [];
+$appliedSince = false;   // 'since' úseku plánu, jehož stav už je na zásuvce nastavený
+$schedNote    = '';      // poslední hláška o plánu do journalu (ať se neopakuje)
 
 while (true) {
     try {
         if ($plug === null) $plug = new TuyaPlug($cfg['ip'], $cfg['localKey']);
+
+        $plan = $sched ? boilerScheduleAt($sched, time()) : null;
+        $note = $plan === null ? ($sched ? 'plán HDO je neplatný, zásuvku nepřepínám' : '')
+              : (!empty($plan['expired']) ? 'plán HDO vypršel (validUntil), zásuvku nepřepínám' : '');
+        if ($note !== $schedNote) { if ($note !== '') fwrite(STDERR, "boiler.php: $note\n"); $schedNote = $note; }
+        if ($log && $plan !== null && empty($plan['expired']) && $plan['since'] !== $appliedSince) {
+            $plug->setSwitch($plan['on']);
+            fwrite(STDERR, 'boiler.php: podle plánu ' . ($plan['on'] ? 'zapínám' : 'vypínám')
+                . ', další změna ' . date('j.n. H:i', $plan['next']) . "\n");
+            $appliedSince = $plan['since'];
+        }
+
         $dps = $plug->readMeasurement();
         if ($failed) { fwrite(STDERR, "boiler.php: spojení se zásuvkou obnoveno\n"); $failed = false; }
 
@@ -115,6 +135,7 @@ final class TuyaPlug {
     private const SESS_KEY_NEG_RESP   = 0x04;
     private const SESS_KEY_NEG_FINISH = 0x05;
     private const STATUS              = 0x08;   // push změněných DP od zásuvky
+    private const CONTROL_NEW         = 0x0D;
     private const DP_QUERY_NEW        = 0x10;
     private const UPDATEDPS           = 0x12;
     private const PROTOCOL_HEADER_LEN = 15;     // "3.4" + 12 bajtů v některých odpovědích
@@ -154,6 +175,22 @@ final class TuyaPlug {
             }
         }
         throw new RuntimeException('zásuvka neposlala stav');
+    }
+
+    /** Sepne/rozepne relé (DP 1) a počká na potvrzení stavu od zásuvky. */
+    public function setSwitch(bool $on): void {
+        $json = json_encode(['protocol' => 5, 't' => time(), 'data' => ['dps' => ['1' => $on]]]);
+        // CONTROL_NEW nese na rozdíl od dotazů hlavičku verze uvnitř šifrovaných dat
+        $this->send(self::CONTROL_NEW, '3.4' . str_repeat("\0", 12) . $json);
+        for ($i = 0; $i < 10; $i++) {
+            $f = $this->receive($this->sessionKey);
+            $json = $this->decodePayload($f['data']);
+            if ($f['cmd'] === self::STATUS && isset($json['data']['dps']['1'])) {
+                if ($json['data']['dps']['1'] === $on) return;
+                break;
+            }
+        }
+        throw new RuntimeException('zásuvka nepotvrdila přepnutí');
     }
 
     private function negotiate(): void {

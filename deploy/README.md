@@ -90,7 +90,10 @@ ls /var/www/html/rpiSolax/logs/evse/raw/   # dnešní .csv wallboxu
 Volitelně logger bojleru přes chytrou zásuvku Tuya s měřením (protokol 3.4).
 V `config.json` potřebuje sekci `boiler`: `ip` (pevná adresa v LAN), `deviceId`
 a `localKey` (jednorázově z iot.tuya.com → Cloud → API Explorer → Query Device
-Details; po novém spárování zásuvky se klíč změní). Zásuvku jen čte, nepřepíná.
+Details; po novém spárování zásuvky se klíč změní). Volitelná `schedule` (okno ohřevu,
+intervaly nízkého tarifu HDO, `validUntil`) zapne spínání zásuvky podle plánu – vzor
+v `config.sample.json`; časovač v appce Tuya pak smazat. Měsíc před `validUntil`
+pošle `alerts.php` upozornění. Po změně plánu restartovat `solax-boiler`.
 ```bash
 sudo cp /var/www/html/rpiSolax/systemd/solax-boiler.service /etc/systemd/system/
 sudo systemctl daemon-reload

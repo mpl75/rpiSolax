@@ -323,8 +323,12 @@ function handleApi(array $q, string $logDir): array {
                 break;
             }
         }
+        $boiler = deviceCurrent($logDir, 'boiler');
+        // plán HDO bojleru (spíná ho boiler.php) – kvůli „zapne/vypne v…" v dlaždici
+        $sched = $GLOBALS['config']['boiler']['schedule'] ?? null;
+        if ($boiler !== null && is_array($sched)) $boiler['plan'] = boilerScheduleAt($sched, time());
         return ['ok' => true, 'sample' => $sample, 'evse' => deviceCurrent($logDir, 'evse'),
-                'boiler' => deviceCurrent($logDir, 'boiler')];
+                'boiler' => $boiler];
     }
 
     if ($api === 'series') {

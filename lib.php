@@ -61,3 +61,48 @@ function readShellConf(string $file): array {
     }
     return $out;
 }
+
+/** "HH:MM" → minuty od půlnoci; "24:00" i "23:59" znamenají konec dne. */
+function hmToMinutes(string $hm): int {
+    [$h, $m] = array_map('intval', explode(':', $hm) + [1 => '0']);
+    $min = $h * 60 + $m;
+    return $min >= 1439 ? 1440 : $min;
+}
+
+/** Plán bojleru (config.json → boiler.schedule) v čase $ts: zapnuto je v průniku
+ *  okna ohřevu (window) s intervaly nízkého tarifu (lowTariff), každý den stejně,
+ *  v místním čase. Vrací ['on' => bool, 'since' => ts poslední změny, 'next' => ts
+ *  příští změny], ['expired' => true] po validUntil, null bez (platného) plánu. */
+function boilerScheduleAt(array $sched, int $ts): ?array {
+    if (empty($sched['window']) || empty($sched['lowTariff'])) return null;
+    if (!empty($sched['validUntil']) && $ts > strtotime($sched['validUntil'] . ' 23:59:59')) {
+        return ['expired' => true];
+    }
+    [$w0, $w1] = [hmToMinutes($sched['window'][0]), hmToMinutes($sched['window'][1])];
+    $day = [];   // průnik okna s nízkým tarifem, v minutách dne
+    foreach ($sched['lowTariff'] as $iv) {
+        $s = max($w0, hmToMinutes($iv[0]));
+        $e = min($w1, hmToMinutes($iv[1]));
+        if ($s < $e) $day[] = [$s, $e];
+    }
+    if (!$day) return null;
+    sort($day);
+    // včera až pozítří v absolutních časech (mktime řeší i letní čas), sloučit navazující
+    $abs = [];
+    $base = strtotime(date('Y-m-d', $ts) . ' 00:00:00');
+    for ($d = -1; $d <= 2; $d++) {
+        [$y, $mo, $dd] = array_map('intval', explode('-', date('Y-m-d', strtotime("$d day", $base))));
+        foreach ($day as [$s, $e]) {
+            $iv = [mktime(0, $s, 0, $mo, $dd, $y), mktime(0, $e, 0, $mo, $dd, $y)];
+            if ($abs && $abs[count($abs) - 1][1] >= $iv[0]) $abs[count($abs) - 1][1] = $iv[1];
+            else $abs[] = $iv;
+        }
+    }
+    $since = null;
+    foreach ($abs as [$s, $e]) {
+        if ($ts < $s) return ['on' => false, 'since' => $since, 'next' => $s];
+        if ($ts < $e) return ['on' => true, 'since' => $s, 'next' => $e];
+        $since = $e;
+    }
+    return null;   // nenastane – pozítří je vždy v budoucnu
+}

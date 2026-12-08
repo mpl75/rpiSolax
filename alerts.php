@@ -95,17 +95,25 @@ if (($config['boiler']['ip'] ?? '') !== '') {
     ];
 }
 
-// Plán HDO má omezenou platnost (validUntil) – po ní boiler.php přestane spínat.
-// Upozornit s předstihem, ať se stihne zjistit a zapsat nový plán.
+// Plán HDO má omezenou platnost (validUntil) – po ní boiler.php spíná dál podle
+// starého plánu. Upozornit s předstihem a pak znovu v den vypršení.
 $until = $config['boiler']['schedule']['validUntil'] ?? '';
 if ($until !== '') {
     $end = strtotime($until . ' 23:59:59');
     $checks['boilerSchedule'] = [
         'bad' => $end === false || $end - $now < HDO_NOTICE_S,
         'on'  => ['Solax: je potřeba aktualizovat HDO plán', 'Plán HDO pro bojler platí jen do '
-                  . ($end ? date('j. n. Y', $end) : '(neplatné datum)') . ', pak ho boiler.php přestane spínat. '
+                  . ($end ? date('j. n. Y', $end) : '(neplatné datum)') . ', pak bude bojler spínat podle starého. '
                   . 'Zapiš nový do config.json → boiler.schedule a restartuj solax-boiler.'],
         'off' => ['Solax: HDO plán aktualizován', 'Plán HDO pro bojler má novou platnost do '
+                  . ($end ? date('j. n. Y', $end) : '?') . '.'],
+    ];
+    $checks['boilerScheduleExpired'] = [
+        'bad' => $end === false || $now > $end,
+        'on'  => ['Solax: HDO plán vypršel, spínám podle starého', 'Plán HDO pro bojler platil do '
+                  . ($end ? date('j. n. Y', $end) : '(neplatné datum)') . '. Bojler se spíná dál podle '
+                  . 'starých časů. Zapiš nový do config.json → boiler.schedule a restartuj solax-boiler.'],
+        'off' => ['Solax: HDO plán zase platí', 'Plán HDO pro bojler má platnost do '
                   . ($end ? date('j. n. Y', $end) : '?') . '.'],
     ];
 }

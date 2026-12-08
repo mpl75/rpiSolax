@@ -327,6 +327,11 @@ function handleApi(array $q, string $logDir): array {
         // plán HDO bojleru (spíná ho boiler.php) – kvůli „zapne/vypne v…" v dlaždici
         $sched = $GLOBALS['config']['boiler']['schedule'] ?? null;
         if ($boiler !== null && is_array($sched)) $boiler['plan'] = boilerScheduleAt($sched, time());
+        // ohřev z přebytku slunce – stav drží logger (zapisuje jen při změně)
+        if ($boiler !== null) {
+            $st = json_decode((string)@file_get_contents("$logDir/boiler/state.json"), true);
+            $boiler['solar'] = !empty($st['solar']);
+        }
         return ['ok' => true, 'sample' => $sample, 'evse' => deviceCurrent($logDir, 'evse'),
                 'boiler' => $boiler];
     }

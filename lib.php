@@ -72,12 +72,11 @@ function hmToMinutes(string $hm): int {
 /** Plán bojleru (config.json → boiler.schedule) v čase $ts: zapnuto je v průniku
  *  okna ohřevu (window) s intervaly nízkého tarifu (lowTariff), každý den stejně,
  *  v místním čase. Vrací ['on' => bool, 'since' => ts poslední změny, 'next' => ts
- *  příští změny], ['expired' => true] po validUntil, null bez (platného) plánu. */
+ *  příští změny, 'expired' => po validUntil (plán se pak používá dál jako pojistka)],
+ *  null bez (platného) plánu. */
 function boilerScheduleAt(array $sched, int $ts): ?array {
     if (empty($sched['window']) || empty($sched['lowTariff'])) return null;
-    if (!empty($sched['validUntil']) && $ts > strtotime($sched['validUntil'] . ' 23:59:59')) {
-        return ['expired' => true];
-    }
+    $expired = !empty($sched['validUntil']) && $ts > strtotime($sched['validUntil'] . ' 23:59:59');
     [$w0, $w1] = [hmToMinutes($sched['window'][0]), hmToMinutes($sched['window'][1])];
     $day = [];   // průnik okna s nízkým tarifem, v minutách dne
     foreach ($sched['lowTariff'] as $iv) {
@@ -100,8 +99,8 @@ function boilerScheduleAt(array $sched, int $ts): ?array {
     }
     $since = null;
     foreach ($abs as [$s, $e]) {
-        if ($ts < $s) return ['on' => false, 'since' => $since, 'next' => $s];
-        if ($ts < $e) return ['on' => true, 'since' => $s, 'next' => $e];
+        if ($ts < $s) return ['on' => false, 'since' => $since, 'next' => $s, 'expired' => $expired];
+        if ($ts < $e) return ['on' => true, 'since' => $s, 'next' => $e, 'expired' => $expired];
         $since = $e;
     }
     return null;   // nenastane – pozítří je vždy v budoucnu

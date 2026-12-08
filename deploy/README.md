@@ -92,8 +92,10 @@ V `config.json` potřebuje sekci `boiler`: `ip` (pevná adresa v LAN), `deviceId
 a `localKey` (jednorázově z iot.tuya.com → Cloud → API Explorer → Query Device
 Details; po novém spárování zásuvky se klíč změní). Volitelná `schedule` (okno ohřevu,
 intervaly nízkého tarifu HDO, `validUntil`) zapne spínání zásuvky podle plánu – vzor
-v `config.sample.json`; časovač v appce Tuya pak smazat. Měsíc před `validUntil`
-pošle `alerts.php` upozornění. Po změně plánu restartovat `solax-boiler`.
+v `config.sample.json`; časovač v appce Tuya pak smazat. Sekce `solar` k tomu přidá
+ohřev z přebytku slunce (výroba − odběr domu bez bojleru, baterie se nepočítá).
+Měsíc před `validUntil` a v den vypršení pošle `alerts.php` upozornění, logger pak
+spíná dál podle starého plánu. Po změně configu restartovat `solax-boiler`.
 ```bash
 sudo cp /var/www/html/rpiSolax/systemd/solax-boiler.service /etc/systemd/system/
 sudo systemctl daemon-reload

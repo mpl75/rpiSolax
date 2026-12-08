@@ -233,22 +233,22 @@ function boilerTile(b) {
           <span>dnes <b>${kWh(b.todayEnergy, 2).n}</b> kWh</span>
           <span>celk. <b>${kWh(b.totalEnergy).n}</b> kWh</span>
         </span>
-        <span class="pcol right">${boilerPlan(b.plan)}</span>
+        <span class="pcol right">${stale ? '' : b.solar ? '<span><b>ze slunce</b></span>' : boilerPlan(b.plan)}</span>
       </div>
     </div>`;
 }
 
-// Příští přepnutí podle plánu HDO (spíná boiler.php): „vypne 12:00", „zapne zítra 10:00"
+// Příští přepnutí podle plánu HDO (spíná boiler.php): „vypne 12:00", „zapne zítra 10:00".
+// Po vypršení plánu spíná logger dál podle starého – jen to připomeneme.
 function boilerPlan(p) {
   if (!p) return '';
-  if (p.expired) return '<span>plán HDO vypršel</span>';
   const t = new Date(p.next * 1000);
   const today = new Date();
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   const day = t.toDateString() === today.toDateString() ? ''
     : t.toDateString() === tomorrow.toDateString() ? 'zítra ' : `${t.getDate()}.${t.getMonth() + 1}. `;
   const hm = `${t.getHours()}:${pad2(t.getMinutes())}`;
-  return `<span>${p.on ? 'vypne' : 'zapne'} <b>${day}${hm}</b></span>`;
+  return `<span>${p.on ? 'vypne' : 'zapne'} <b>${day}${hm}</b>${p.expired ? ' (starý plán HDO)' : ''}</span>`;
 }
 
 const bar = (v, max) => Math.max(0, Math.min(100, ((v || 0) / max) * 100)).toFixed(0);

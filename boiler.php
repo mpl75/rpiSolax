@@ -4,10 +4,12 @@
 // každých `delay` sekund si vyžádá čerstvé měření a připíše řádek do
 // logs/boiler/raw/RRRR-MM-DD.csv.
 //
-// Spíná zásuvku podle plánu HDO (config.json → boiler.schedule, viz boilerScheduleAt
-// v lib.php). Přepíná jen při změně v plánu – ruční zásah z appky Tuya vydrží do
-// příští změny. Po startu loggeru (a po výpadku, během něhož změna proběhla) stav
-// srovná hned. Po validUntil plán neplatí a zásuvku nechá být.
+// Spíná zásuvku: zapnuto = plán HDO (config.json → boiler.schedule, viz
+// boilerScheduleAt v lib.php) NEBO přebytek ze slunce (boiler.solar, hystereze
+// onW/offW, průměr avgS, mezi změnami aspoň minHoldS). Baterie se nepočítá.
+// Přepíná jen při změně výsledku – ruční zásah z appky Tuya vydrží do příští
+// změny. Po startu loggeru (a po výpadku, během něhož změna proběhla) stav srovná
+// hned. Po validUntil jede dál podle starého plánu (alerts.php upozorňuje).
 // S log=0 (Mac) zapisovat nebude ani přepínat, jen vypíše hodnoty na terminál.
 //
 // Spotřebu (totalEnergy) integruje logger sám z příkonu: zásuvka žádné souvislé
@@ -22,7 +24,7 @@ declare(strict_types=1);
 // Jen z příkazové řádky – přes web by nekonečná smyčka držela Apache proces
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-require_once __DIR__ . '/lib.php';   // readShellConf, lastRow, boilerScheduleAt
+require_once __DIR__ . '/lib.php';   // readShellConf, lastRow, tailRows, boilerScheduleAt
 
 // Pořadí sloupců – MUSÍ sedět s BOILER_FIELDS v index.php a solax-aggregate.sh
 const BOILER_HEADER = 'timestamp,power,current,voltage,switch,addEle,totalEnergy';
@@ -30,6 +32,10 @@ const BOILER_HEADER = 'timestamp,power,current,voltage,switch,addEle,totalEnergy
 // Delší mezera mezi vzorky (výpadek zásuvky/loggeru) se do energie nezapočítá –
 // nevíme, jestli bojler mezitím topil.
 const MAX_GAP_S = 60;
+
+// Ohřev z přebytku slunce (config.json → boiler.solar) – výchozí hodnoty
+const SOLAR_DEFAULTS = ['onW' => 3000, 'offW' => 2500, 'avgS' => 180, 'minHoldS' => 600];
+const INVERTER_STALE_S = 60;   // starší data střídače = přebytek neznámý
 
 $conf   = readShellConf(__DIR__ . '/solax.conf');
 $config = json_decode((string)@file_get_contents(__DIR__ . '/config.json'), true);
@@ -52,8 +58,12 @@ $prev   = null;                                    // [timestamp, příkon W]
 $plug   = null;
 $failed = false;   // ať se výpadek do journalu hlásí jednou, ne každých 10 s
 $sched  = is_array($cfg['schedule'] ?? null) ? $cfg['schedule'] : [];
-$appliedSince = false;   // 'since' úseku plánu, jehož stav už je na zásuvce nastavený
-$schedNote    = '';      // poslední hláška o plánu do journalu (ať se neopakuje)
+$solar  = is_array($cfg['solar'] ?? null) ? $cfg['solar'] + SOLAR_DEFAULTS : [];
+$appliedKey = null;      // úsek plánu + sluneční stav, který už je na zásuvce nastavený
+$schedNote  = '';        // poslední hláška o plánu do journalu (ať se neopakuje)
+$solarOn    = false;     // přebytek ze slunce stačí na bojler (s hysterezí)
+$solarAt    = 0;         // kdy se sluneční stav naposledy změnil
+if ($log) writeState($logDir, ['solar' => false, 'since' => time()]);
 
 while (true) {
     try {
@@ -61,13 +71,35 @@ while (true) {
 
         $plan = $sched ? boilerScheduleAt($sched, time()) : null;
         $note = $plan === null ? ($sched ? 'plán HDO je neplatný, zásuvku nepřepínám' : '')
-              : (!empty($plan['expired']) ? 'plán HDO vypršel (validUntil), zásuvku nepřepínám' : '');
+              : (!empty($plan['expired']) ? 'plán HDO vypršel (validUntil), spínám podle starého' : '');
         if ($note !== $schedNote) { if ($note !== '') fwrite(STDERR, "boiler.php: $note\n"); $schedNote = $note; }
-        if ($log && $plan !== null && empty($plan['expired']) && $plan['since'] !== $appliedSince) {
-            $plug->setSwitch($plan['on']);
-            fwrite(STDERR, 'boiler.php: podle plánu ' . ($plan['on'] ? 'zapínám' : 'vypínám')
-                . ', další změna ' . date('j.n. H:i', $plan['next']) . "\n");
-            $appliedSince = $plan['since'];
+
+        // Přebytek ze slunce: zapnout nad onW, vypnout pod offW, mezi změnami aspoň
+        // minHoldS. Bez čerstvých dat ze střídače se slunce hned vypne (bez čekání).
+        if ($solar && $plan !== null) {
+            $now     = time();
+            $surplus = solarSurplus($logDir, $now, (int)$solar['avgS']);
+            $want    = $surplus !== null && ($solarOn ? $surplus >= $solar['offW'] : $surplus > $solar['onW']);
+            if ($want !== $solarOn && ($surplus === null || $now - $solarAt >= $solar['minHoldS'])) {
+                $solarOn = $want;
+                $solarAt = $now;
+                fwrite(STDERR, 'boiler.php: přebytek ze slunce '
+                    . ($surplus === null ? 'neznámý (chybí data střídače)' : round($surplus) . ' W')
+                    . ' – slunce ' . ($solarOn ? 'stačí' : 'nestačí') . "\n");
+                if ($log) writeState($logDir, ['solar' => $solarOn, 'since' => $now]);
+            }
+        }
+
+        // Zapnuto = plán HDO NEBO slunce. Přepíná se jen při změně úseku plánu nebo
+        // slunečního stavu – ruční zásah mezi tím vydrží.
+        $key = $plan !== null ? $plan['since'] . '|' . (int)$solarOn : null;
+        if ($log && $plan !== null && $key !== $appliedKey) {
+            $on = $plan['on'] || $solarOn;
+            $plug->setSwitch($on);
+            fwrite(STDERR, 'boiler.php: ' . ($on ? 'zapínám' : 'vypínám')
+                . ($solarOn ? ' (slunce)' : ' (plán HDO)')
+                . ', další změna plánu ' . date('j.n. H:i', $plan['next']) . "\n");
+            $appliedKey = $key;
         }
 
         $dps = $plug->readMeasurement();
@@ -104,6 +136,30 @@ while (true) {
 }
 
 // ---------------------------------------------------------------------
+
+/** Přebytek ze slunce [W] průměrně za posledních $avgS s: výroba panelů minus odběr
+ *  domu bez bojleru. Baterie se nepočítá – co by šlo do baterie nebo do sítě, je
+ *  přebytek (bojler má přednost). null, když data střídače chybí nebo jsou stará. */
+function solarSurplus(string $logDir, int $now, int $avgS): ?float {
+    $day = date('Y-m-d', $now);
+    $inv = tailRows("$logDir/raw/$day.csv", $now - $avgS);
+    if (!$inv || $now - (int)$inv[count($inv) - 1][0] > INVERTER_STALE_S) return null;
+    $pv = $load = 0.0;
+    foreach ($inv as $r) { $pv += (float)($r[3] ?? 0); $load += (float)($r[9] ?? 0); }   // totalPower, load
+    $bo = tailRows("$logDir/boiler/raw/$day.csv", $now - $avgS);
+    $bw = 0.0;
+    foreach ($bo as $r) $bw += (float)($r[1] ?? 0);                                       // power
+    $bw = $bo ? $bw / count($bo) : 0.0;
+    return $pv / count($inv) - ($load / count($inv) - $bw);
+}
+
+/** Stav pro web (logs/boiler/state.json) – zapisuje se jen při změně. */
+function writeState(string $logDir, array $state): void {
+    $file = "$logDir/boiler/state.json";
+    if (!is_dir(dirname($file))) @mkdir(dirname($file), 0775, true);
+    @file_put_contents("$file.tmp", json_encode($state) . "\n");
+    @rename("$file.tmp", $file);
+}
 
 function appendCsv(string $dir, string $line): void {
     if (!is_dir($dir)) @mkdir($dir, 0775, true);

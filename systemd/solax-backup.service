@@ -1,0 +1,9 @@
+[Unit]
+Description=Solax FVE - záloha logů na diskové pole (/mnt/md1)
+RequiresMountsFor=/mnt/md1
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/var/www/html/rpiSolax
+ExecStart=/var/www/html/rpiSolax/backup-to-md1.sh

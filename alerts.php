@@ -24,6 +24,7 @@ const ZERO_WINDOW_S  = 3600;       // výroba 0 W souvisle aspoň hodinu
 const INVERTER_FAULT = 4;          // inverterMode „Permanent Fault"
 const EVSE_FAULT     = 4;          // stav wallboxu „Faulted"
 const HDO_NOTICE_S   = 30 * 86400; // upozornit měsíc před koncem platnosti plánu HDO
+const BACKUP_STALE_S = 50 * 3600;  // záloha běží denně – 50 h bez úspěchu = vypadly dva běhy po sobě
 
 $config = json_decode((string)@file_get_contents(__DIR__ . '/config.json'), true) ?: [];
 $conf   = readShellConf(__DIR__ . '/solax.conf');
@@ -115,6 +116,20 @@ if ($until !== '') {
                   . 'starých časů. Zapiš nový do config.json → boiler.schedule a restartuj solax-boiler.'],
         'off' => ['Solax: HDO plán zase platí', 'Plán HDO pro bojler má platnost do '
                   . ($end ? date('j. n. Y', $end) : '?') . '.'],
+    ];
+}
+
+// Záloha na diskové pole (backup-to-md1.sh) po úspěšném běhu zapíše čas do
+// logs/backup-state.json. Kontrola se zapne, jakmile soubor existuje.
+$backup = json_decode((string)@file_get_contents($logDir . '/backup-state.json'), true);
+if (is_array($backup)) {
+    $lastOk = (int)($backup['lastOk'] ?? 0);
+    $checks['backupStale'] = [
+        'bad' => $now - $lastOk > BACKUP_STALE_S,
+        'on'  => ['Solax: záloha dat neproběhla', 'Poslední úspěšná záloha logů na /mnt/md1 byla '
+                  . ($lastOk ? date('j. n. H:i', $lastOk) : 'nikdy') . '. Zkontroluj solax-backup.timer '
+                  . 'a jestli je připojené diskové pole.'],
+        'off' => ['Solax: záloha dat zase běží', 'Logy se znovu zálohují na /mnt/md1.'],
     ];
 }
 

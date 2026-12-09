@@ -13,7 +13,7 @@ Reads real-time data straight from the inverter's local API
 | `solax.sh` | Live TUI monitor (~5 s refresh); optionally logs each sample to CSV (`log=1`). |
 | `evse.php` | Optional Solax X3-HAC wallbox logger (Modbus TCP, read-only) → `logs/evse/raw/`; feeds the dashboard's "Auto" tile. |
 | `boiler.php` | Optional boiler logger via a Tuya smart plug (local protocol 3.4, read-only) → `logs/boiler/raw/`; integrates power into kWh, feeds the "Bojler" tile. |
-| `alerts.php` | Health checks every 5 min (systemd timer) → push via ntfy on change: logger outage (inverter, wallbox, boiler), inverter/wallbox fault, zero PV during the day. |
+| `alerts.php` | Health checks every 5 min (systemd timer) → push via ntfy on change: logger outage (inverter, wallbox, boiler), inverter/wallbox fault, zero PV during the day, backup not running. |
 | `lib.php` | Shared helpers (tail-reading CSV, `solax.conf` parser) for the PHP entry points. |
 | `solax-aggregate.sh` | Daily job: condenses raw ~5 s logs older than a day into ~10-min records and gzips the rest. |
 | `index.php` + `assets/` | Web dashboard: current values + history charts (uPlot), login-protected. |
@@ -21,6 +21,7 @@ Reads real-time data straight from the inverter's local API
 | `deploy/` | Raspberry Pi / Apache setup guide + vhost snippet. |
 | `sync-rpi.sh` | One-way mirror of this folder to the Pi (deploy). |
 | `pull-from-rpi.sh` + `launchd/` | Daily pull of the Pi's `logs/` into `logs-from-pi/` on the Mac (archive for analysis). |
+| `backup-to-md1.sh` | Daily backup of `logs/` to the Pi's RAID array (`/mnt/md1/rpiSolax-backup`, systemd timer). |
 
 ## Configuration
 
@@ -97,6 +98,30 @@ If the Mac is asleep when a run is due, launchd runs it once after wake-up
 (missed runs are coalesced, not queued). If the Pi is unreachable the run
 exits with code 2 and logs `FAIL`; the next run catches up. To remove:
 `launchctl bootout gui/$(id -u)/cz.politzer.rpisolax-pull`.
+
+## Backup to the RAID array on the Pi
+
+`backup-to-md1.sh` mirrors `logs/` into `/mnt/md1/rpiSolax-backup/logs/` on the
+Pi's own RAID5 array (override with `backupdir=` in `solax.conf`). Like the Mac
+pull it never deletes anything and only drops `raw/D.csv` once `raw/D.csv.gz`
+exists. The folder is deliberately outside the `Data` Samba share and owned by
+`www-data` (mode 750) — it belongs to the app; read it over ssh. Protects
+against SD card failure; the Mac pull stays as the off-device copy.
+
+The target folder is never created by the script: if the array is not mounted,
+the run fails instead of filling the SD card. One-time setup:
+
+```bash
+sudo install -d -o www-data -g www-data -m 750 /mnt/md1/rpiSolax-backup
+sudo cp systemd/solax-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo -u www-data ./backup-to-md1.sh -n      # dry run
+sudo systemctl enable --now solax-backup.timer
+```
+
+Each run appends a line to `/mnt/md1/rpiSolax-backup/_backup.log`; a successful
+run stores its time in `logs/backup-state.json`, and `alerts.php` notifies when
+no backup succeeded for 50 h.
 
 ## Credits
 

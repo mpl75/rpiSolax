@@ -18,3 +18,7 @@ log=0
 # IP wallboxu (pevná rezervace v DHCP) a Modbus unit ID (HAC: 1)
 evseHost=192.168.1.101
 evseUnit=1
+
+# --- Záloha logů na diskové pole (backup-to-md1.sh, systemd/solax-backup.timer) ---
+# Cílová složka (výchozí /mnt/md1/rpiSolax-backup); musí existovat a patřit www-data
+#backupdir=/mnt/md1/rpiSolax-backup

@@ -630,8 +630,9 @@ function renderDaily(d) {
   const need = isMonth ? MONTH_LABEL_PX : DAY_LABEL_PX;
   const step = slot > 0 ? ([1, 2, 3, 5, 7].find((s) => slot * s >= need) || 7) : 1;
 
-  // Auto a bojler jsou ČÁST spotřeby – vykreslí se jako fialový spodek modrého
-  // sloupce a cihlově červený díl nad ním (výška celého sloupce = celá spotřeba).
+  // Bojler a auto jsou ČÁST spotřeby – vykreslí se jako cihlově červený spodek
+  // modrého sloupce (bojler topí denně) a fialový díl nad ním (auto jen někdy);
+  // výška celého sloupce = celá spotřeba.
   // Jen když je v období nějaký den má.
   const ev = (d.evse || []).some((v) => v != null) ? d.evse : null;
   const bo = (d.boiler || []).some((v) => v != null) ? d.boiler : null;
@@ -641,17 +642,17 @@ function renderDaily(d) {
   const bars = d.ts.map((t, i) => {
     const dt = new Date(t * 1000);
     const p = d.production[i], c = d.consumption[i];
-    const e = ev && ev[i] > 0 && c > 0 ? Math.min(ev[i], c) : null;
-    const b = bo && bo[i] > 0 && c > (e || 0) ? Math.min(bo[i], c - (e || 0)) : null;
+    const b = bo && bo[i] > 0 && c > 0 ? Math.min(bo[i], c) : null;
+    const e = ev && ev[i] > 0 && c > (b || 0) ? Math.min(ev[i], c - (b || 0)) : null;
     // Rok: zkratka měsíce + jeho soběstačnost pod ní; tooltip s celým názvem měsíce
     const ssr = isMonth ? ssrOf(d.days.totalProductionInclBatt[i], d.days.totalGridOut[i], c) : null;
     const lbl = isMonth ? MONTH_SHORT[dt.getMonth()] : `${dt.getDate()}.${dt.getMonth() + 1}.`;
     const tipLbl = isMonth ? dt.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' }) : lbl;
     const pctOf = (x) => (x / c * 100).toFixed(1);
-    const seg = (e != null ? `<b style="height:${pctOf(e)}%"></b>` : '')
-      + (b != null ? `<b class="boiler" style="bottom:${pctOf(e || 0)}%;height:${pctOf(b)}%"></b>` : '');
-    const tip = `${tipLbl} spotřeba ${fmt(c)} kWh` + (e != null ? `, z toho auto ${fmt(e)} kWh` : '')
-      + (b != null ? `, ${e != null ? '' : 'z toho '}bojler ${fmt(b)} kWh` : '')
+    const seg = (b != null ? `<b class="boiler" style="height:${pctOf(b)}%"></b>` : '')
+      + (e != null ? `<b style="bottom:${pctOf(b || 0)}%;height:${pctOf(e)}%"></b>` : '');
+    const tip = `${tipLbl} spotřeba ${fmt(c)} kWh` + (b != null ? `, z toho bojler ${fmt(b)} kWh` : '')
+      + (e != null ? `, ${b != null ? '' : 'z toho '}auto ${fmt(e)} kWh` : '')
       + (ssr != null ? `, soběstačnost ${Math.round(ssr)} %` : '');
     const label = i % step !== 0 ? '&nbsp;'
       : lbl + (isMonth ? `<small>${ssr == null ? '&nbsp;' : Math.round(ssr) + ' %'}</small>` : '');
@@ -663,8 +664,8 @@ function renderDaily(d) {
   el.innerHTML =
     // díly sloupce odspodu nahoru; modrá je zbytek spotřeby, jen když nějaký díl je
     `<div class="daily-legend"><span><i style="background:var(--accent)"></i>Výroba</span>` +
-    (ev ? `<span><i style="background:var(--purple)"></i>Auto</span>` : '') +
     (bo ? `<span><i style="background:var(--brick)"></i>Bojler</span>` : '') +
+    (ev ? `<span><i style="background:var(--purple)"></i>Auto</span>` : '') +
     `<span><i style="background:var(--blue)"></i>${ev || bo ? 'Ostatní spotřeba' : 'Spotřeba'}</span></div>` +
     `<div class="daily">${bars}</div>`;
 }

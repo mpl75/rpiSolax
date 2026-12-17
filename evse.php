@@ -6,6 +6,8 @@
 //
 // Řízení podle HDO (config.json → evse.control, plán z boiler.schedule.lowTariff):
 // ve vysokém tarifu je wallbox v režimu Stop, v nízkém v původním režimu (Fast…).
+// Stop ale nově připojené auto nezablokuje, proto pojistka: nabíjení bez povolení
+// ve vysokém tarifu se hned zastaví příkazem (nejvýš 1× za minutu).
 // 10 min před vysokým tarifem (když se nabíjí), při zastavení nabíjení a při
 // připojení auta ve vysokém tarifu přijde notifikace s tlačítky [Nabíjet teď]
 // (do konce vysokého tarifu) a [Nabíjet celý den] (do půlnoci). Tlačítko jde
@@ -194,6 +196,7 @@ final class EvseControl {
     private const REG_MODE       = 0x60D;        // režim nabíjení
     private const REG_COMMAND    = 0x627;        // příkaz: 3 = zastavit, 4 = spustit
     private const VERIFY_AFTER_S = 20;           // kontrola, že wallbox zásah opravdu provedl
+    private const GUARD_EVERY_S  = 60;           // pojistka zastavuje nabíjení bez povolení nejvýš 1× za minutu
 
     private array $sched;
     private array $ntfy;
@@ -206,6 +209,8 @@ final class EvseControl {
     private ?string $appliedKey = null;   // tarif + povolení, které už jsou na wallboxu nastavené
     private int $verifyAt = 0;
     private ?bool $prevConnected = null;
+    private int $guardAt = 0;             // kdy pojistka naposledy zastavila nabíjení
+    private string $askedSeq = '';        // poslední notifikace s tlačítky (ať pojistka neposílá další)
     private string $note = '';            // poslední hláška o plánu do journalu
 
     public function __construct(array $config, string $logDir) {
@@ -248,6 +253,7 @@ final class EvseControl {
             $this->apply($allowed, $state, $mode, $write, false);
             $this->appliedKey = $key;
             $this->verifyAt   = $now + self::VERIFY_AFTER_S;
+            if (!$allowed) $this->guardAt = $now;
             if (!$allowed && $charging) {
                 $this->ask($seq, $highEnd, $now, 'Nabíjení zastaveno',
                     'Je vysoký tarif, auto se začne nabíjet v ' . $this->fmt($highEnd, $now) . '.');
@@ -255,6 +261,16 @@ final class EvseControl {
         } elseif ($this->verifyAt && $now >= $this->verifyAt) {
             $this->verifyAt = 0;
             $this->apply($allowed, $state, $mode, $write, true);
+        } elseif (!$allowed && $charging && $now - $this->guardAt >= self::GUARD_EVERY_S) {
+            // Pojistka: režim Stop nově připojené auto nezablokuje (ověřeno 2026-12-17 –
+            // připojené ve vysokém tarifu se rozjelo), takže nabíjení bez povolení zastavit
+            $this->guardAt = $now;
+            $write(self::REG_COMMAND, 3);
+            fwrite(STDERR, "evse.php: nabíjení bez povolení ve vysokém tarifu – zastavuji\n");
+            if ($this->askedSeq !== $seq) {
+                $this->ask($seq, $highEnd, $now, 'Nabíjení zastaveno',
+                    'Je vysoký tarif, auto se začne nabíjet v ' . $this->fmt($highEnd, $now) . '.');
+            }
         }
 
         // Varování před vysokým tarifem, když se nabíjí a nabíjení není povolené dál
@@ -318,6 +334,7 @@ final class EvseControl {
 
     /** Notifikace s tlačítky. Stejné $seq nahradí předchozí notifikaci téhož úseku. */
     private function ask(string $seq, int $highEnd, int $now, string $title, string $body): void {
+        $this->askedSeq = $seq;
         $actions = [];
         if ($this->secret !== '' && $this->actionUrl !== '') {
             $midnight = strtotime('tomorrow', $now);

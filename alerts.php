@@ -15,7 +15,7 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-require_once __DIR__ . '/lib.php';   // lastRow, tailRows, readShellConf
+require_once __DIR__ . '/lib.php';   // lastRow, tailRows, readShellConf, ntfySend
 
 const STALE_S        = 600;        // logger bez nového vzorku déle než 10 min = výpadek
 const ZERO_FROM_H    = 10;         // okno, ve kterém nulová výroba znamená problém
@@ -34,7 +34,7 @@ $args   = array_slice($argv, 1);
 $dry    = in_array('--dry', $args, true);
 
 if (in_array('--test', $args, true)) {
-    send($ntfy, 'Solax FVE – zkušební zpráva', 'Upozornění z rpiSolax fungují.', 3, ['white_check_mark']);
+    ntfySend($ntfy, 'Solax FVE – zkušební zpráva', 'Upozornění z rpiSolax fungují.', 3, ['white_check_mark']);
     echo "Zkušební zpráva odeslána.\n";
     exit(0);
 }
@@ -146,11 +146,11 @@ foreach ($checks as $key => $c) {
     if ($c['bad'] === null || $c['bad'] === $was) continue;
     try {
         if ($c['bad']) {
-            send($ntfy, $c['on'][0], $c['on'][1], 4, ['warning']);
+            ntfySend($ntfy, $c['on'][0], $c['on'][1], 4, ['warning']);
             $state[$key] = ['active' => true, 'since' => $now];
         } else {
             $since = (int)($state[$key]['since'] ?? $now);
-            send($ntfy, $c['off'][0], $c['off'][1] . ' Trvalo ' . duration($now - $since) . '.', 3, ['white_check_mark']);
+            ntfySend($ntfy, $c['off'][0], $c['off'][1] . ' Trvalo ' . duration($now - $since) . '.', 3, ['white_check_mark']);
             $state[$key] = ['active' => false, 'since' => $now];
         }
     } catch (RuntimeException $e) {
@@ -189,25 +189,6 @@ function zeroProduction(string $dir, int $now): ?bool {
     $h = (int)date('G', $now);
     $inWindow = $h >= ZERO_FROM_H && $h < ZERO_TO_H && $now - ZERO_WINDOW_S >= strtotime(ZERO_FROM_H . ':00', $now);
     return $inWindow ? true : null;
-}
-
-/** Odeslání do ntfy (JSON na kořen serveru – titulek s diakritikou nejde přes hlavičku). */
-function send(array $cfg, string $title, string $body, int $priority, array $tags): void {
-    if (empty($cfg['enabled'])) throw new RuntimeException('ntfy je vypnuté (notify.ntfy.enabled)');
-    $topic = (string)($cfg['topic'] ?? '');
-    if ($topic === '' || strpos($topic, 'REPLACE') !== false) throw new RuntimeException('ntfy: v configu chybí topic');
-    $server  = rtrim((string)($cfg['server'] ?? 'https://ntfy.sh'), '/');
-    $headers = "Content-Type: application/json\r\n";
-    if (($cfg['token'] ?? '') !== '') $headers .= 'Authorization: Bearer ' . $cfg['token'] . "\r\n";
-    $payload = json_encode(['topic' => $topic, 'title' => $title, 'message' => $body,
-                            'priority' => $priority, 'tags' => $tags], JSON_UNESCAPED_UNICODE);
-    $ctx = stream_context_create(['http' => [
-        'method' => 'POST', 'header' => $headers, 'content' => $payload,
-        'timeout' => 15, 'ignore_errors' => true,
-    ]]);
-    $resp   = @file_get_contents($server, false, $ctx);
-    $status = isset($http_response_header[0]) && preg_match('/\s(\d{3})\b/',$http_response_header[0], $m) ? (int)$m[1] : 0;
-    if ($status !== 200) throw new RuntimeException("ntfy: HTTP $status " . substr(trim((string)$resp), 0, 200));
 }
 
 /** Délka výpadku česky: „25 min", „2 h 5 min", „3 d 4 h". */

@@ -1,5 +1,5 @@
 [Unit]
-Description=Solax wallbox logger (Modbus TCP, vzorkování 5 s -> CSV)
+Description=Solax wallbox logger + řízení podle HDO (Modbus TCP, vzorkování 5 s -> CSV)
 After=network-online.target
 Wants=network-online.target
 
@@ -10,7 +10,8 @@ WorkingDirectory=/var/www/html/rpiSolax
 ExecStart=/usr/bin/php /var/www/html/rpiSolax/evse.php
 Restart=always
 RestartSec=10
-# Adresa wallboxu (evseHost/evseUnit) i log/logdir se čtou ze solax.conf.
+# Adresa wallboxu (evseHost/evseUnit) i log/logdir se čtou ze solax.conf,
+# řízení (evse.control) a plán HDO (boiler.schedule) z config.json.
 # Výpadek spojení s wallboxem službu neshodí – jen se jednou zapíše do journalu
 # a logger zkouší dál.
 

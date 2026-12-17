@@ -16,7 +16,7 @@ config.sample.json    # VZOR configu webu (v gitu); reálný config.json je giti
 solax.conf.sample     # VZOR configu skriptu (v gitu); reálný solax.conf je gitignored
 solax.sh              # logger (5s smyčka, TUI + volitelně log do CSV)
 solax-aggregate.sh    # denní agregace raw 5s -> 10min
-evse.php              # logger wallboxu Solax HAC (Modbus TCP, 5s -> logs/evse/raw/)
+evse.php              # logger a řízení wallboxu Solax HAC (Modbus TCP, 5s -> logs/evse/raw/, HDO + ntfy tlačítka)
 boiler.php            # logger bojleru přes Tuya zásuvku (lokálně, 10s -> logs/boiler/raw/)
 alerts.php            # kontrola provozu každých 5 min -> upozornění přes ntfy
 lib.php               # sdílené pomocné funkce PHP skriptů

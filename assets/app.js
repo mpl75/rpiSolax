@@ -83,13 +83,14 @@ function fmtDur(h) {
 
 // ---------- živé dlaždice ----------
 async function refreshCurrent() {
-  let s, ev, bo;
+  let s, ev, bo, tariff;
   try {
     const r = await fetch('?api=current', { cache: 'no-store' });
     const j = await r.json();
     s = j.sample;
     ev = j.evse;
     bo = j.boiler;
+    tariff = j.tariff;
   } catch (e) { setStatus('chyba spojení', 'stale'); return; }
 
   if (!s) { setStatus('zatím žádná data', 'stale'); return; }
@@ -122,7 +123,7 @@ async function refreshCurrent() {
         </span>
       </div>
     </div>
-    ${evseTile(ev)}
+    ${evseTile(ev, tariff)}
     ${boilerTile(bo)}
     <div class="group">
       <h3>${icon('stridac', 'Střídač')}<span class="htitle">Střídač</span><span class="badge">${mode(s.inverterMode)}</span><span class="hmeta"><span class="htemp">${tempTxt(s.inverterTemp)}</span></span></h3>
@@ -135,7 +136,7 @@ async function refreshCurrent() {
       </div>
     </div>
     <div class="group">
-      <h3>${icon('sit', 'Distribuční síť')}<span class="htitle">Distribuční síť</span></h3>
+      <h3>${icon('sit', 'Distribuční síť')}<span class="htitle">Distribuční síť</span>${tariff && !tariff.on ? `<span class="badge hightariff">Vysoký tarif do ${planTime(tariff.next)}</span>` : ''}</h3>
       <div class="metrics">
         ${row(s.feedInPower >= 0 ? 'dodávka' : 'odběr', W(s.feedInPower), { cls: s.feedInPower >= 0 ? 'pos' : 'neg', barEl: barCenter(s.feedInPower, L.maxPower) })}
       </div>
@@ -180,7 +181,7 @@ function whenTxt(ts) {
 
 // Dlaždice „Auto" (wallbox). Bar = proud nejvíc zatížené fáze proti nastavenému
 // limitu – auto může nabíjet jen jednou fází, škála výkonu by pak lhala.
-function evseTile(e) {
+function evseTile(e, tariff) {
   if (!e) return '';
   const stale = e.age > EVSE_STALE_S;
   const charging = !stale && e.state === EVSE_CHARGING;
@@ -190,11 +191,15 @@ function evseTile(e) {
   const badge = stale ? 'Offline'
     : (EVSE_STATE[e.state] ?? '?') + (charging && phases ? ` · ${phases}f` : '');
   const amps = charging ? `<span class="htemp">${maxA.toFixed(1).replace('.', ',')} / ${Math.round(e.maxCurrent)} A</span>` : '';
-  const session = charging
-    ? `<span>nabito <b>${kWh(e.sessionEnergy).n}</b> kWh</span><span>čas <b>${fmtDur(e.sessionDuration / 3600)}</b></span>`
-    : e.sessionStart > 0
-      ? `<span>posl. <b>${kWh(e.sessionEnergy).n}</b> kWh</span><span><b>${whenTxt(e.sessionStart)}</b></span>`
-      : '';
+  // s řízením podle HDO je první řádek „zastaví / pozastaveno do / povoleno do" a z nabíjení
+  // zůstane jen energie; bez řízení jako dřív energie + čas nabíjení / začátek posledního
+  const ctl = stale ? '' : evseControlTxt(e.control, tariff);
+  const energy = charging ? `<span>nabito <b>${kWh(e.sessionEnergy).n}</b> kWh</span>`
+    : e.sessionStart > 0 ? `<span>posl. <b>${kWh(e.sessionEnergy).n}</b> kWh</span>` : '';
+  const session = ctl ? ctl + energy
+    : charging
+      ? `${energy}<span>čas <b>${fmtDur(e.sessionDuration / 3600)}</b></span>`
+      : e.sessionStart > 0 ? `${energy}<span><b>${whenTxt(e.sessionStart)}</b></span>` : '';
   return `
     <div class="group evse${stale ? ' stale' : ''}">
       <h3>${icon('auto', 'Auto')}<span class="htitle">Auto</span><span class="badge">${badge}</span><span class="hmeta">${amps}<span class="htemp">${tempTxt(e.temp)}</span></span></h3>
@@ -238,17 +243,30 @@ function boilerTile(b) {
     </div>`;
 }
 
+// Čas přepnutí: „12:00", „zítra 10:00", „18.12. 9:00"; půlnoc dnešního dne jako „půlnoci".
+function planTime(ts) {
+  const t = new Date(ts * 1000);
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (t.getTime() === tomorrow.getTime()) return 'půlnoci';
+  const day = t.toDateString() === today.toDateString() ? ''
+    : t.toDateString() === tomorrow.toDateString() ? 'zítra ' : `${t.getDate()}.${t.getMonth() + 1}. `;
+  return `${day}${t.getHours()}:${pad2(t.getMinutes())}`;
+}
+
 // Příští přepnutí podle plánu HDO (spíná boiler.php): „vypne 12:00", „zapne zítra 10:00".
 // Po vypršení plánu spíná logger dál podle starého – jen to připomeneme.
 function boilerPlan(p) {
   if (!p) return '';
-  const t = new Date(p.next * 1000);
-  const today = new Date();
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  const day = t.toDateString() === today.toDateString() ? ''
-    : t.toDateString() === tomorrow.toDateString() ? 'zítra ' : `${t.getDate()}.${t.getMonth() + 1}. `;
-  const hm = `${t.getHours()}:${pad2(t.getMinutes())}`;
-  return `<span>${p.on ? 'vypne' : 'zapne'} <b>${day}${hm}</b>${p.expired ? ' (starý plán HDO)' : ''}</span>`;
+  return `<span>${p.on ? 'vypne' : 'zapne'} <b>${planTime(p.next)}</b>${p.expired ? ' (starý plán HDO)' : ''}</span>`;
+}
+
+// Řízení auta podle HDO (evse.php): povolení z notifikace má přednost před tarifem.
+function evseControlTxt(c, tariff) {
+  if (!c || !c.enabled || !tariff) return '';
+  if (c.overrideUntil > Date.now() / 1000) return `<span>povoleno do <b>${planTime(c.overrideUntil)}</b></span>`;
+  return tariff.on ? `<span>zastaví <b>${planTime(tariff.next)}</b></span>`
+    : `<span>pozastaveno do <b>${planTime(tariff.next)}</b></span>`;
 }
 
 const bar = (v, max) => Math.max(0, Math.min(100, ((v || 0) / max) * 100)).toFixed(0);

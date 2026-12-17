@@ -1,6 +1,6 @@
 <?php
 // rpiSolax – sdílené pomocné funkce pro index.php, evse.php a alerts.php
-// (čtení CSV logů od konce, načtení solax.conf). Musí běžet i na PHP 7.4.
+// (čtení CSV logů od konce, načtení solax.conf, plán HDO, ntfy). Musí běžet i na PHP 7.4.
 
 declare(strict_types=1);
 
@@ -104,4 +104,64 @@ function boilerScheduleAt(array $sched, int $ts): ?array {
         $since = $e;
     }
     return null;   // nenastane – pozítří je vždy v budoucnu
+}
+
+/** Nízký tarif HDO (config.json → boiler.schedule.lowTariff) v čase $ts – celý den,
+ *  bez okna ohřevu bojleru. Stejný tvar výsledku jako boilerScheduleAt:
+ *  'on' = teď je nízký tarif, 'next' = příští přepnutí tarifu. */
+function lowTariffAt(array $sched, int $ts): ?array {
+    return boilerScheduleAt(['window' => ['00:00', '24:00']] + $sched, $ts);
+}
+
+/** Odeslání do ntfy (JSON na kořen serveru – titulek s diakritikou nejde přes hlavičku).
+ *  $extra se přidá do zprávy (např. actions = tlačítka, sequence_id = zpráva, která
+ *  nahradí dřívější se stejným ID na všech telefonech). */
+function ntfySend(array $cfg, string $title, string $body, int $priority, array $tags, array $extra = []): void {
+    if (empty($cfg['enabled'])) throw new RuntimeException('ntfy je vypnuté (notify.ntfy.enabled)');
+    $topic = (string)($cfg['topic'] ?? '');
+    if ($topic === '' || strpos($topic, 'REPLACE') !== false) throw new RuntimeException('ntfy: v configu chybí topic');
+    $server  = rtrim((string)($cfg['server'] ?? 'https://ntfy.sh'), '/');
+    $headers = "Content-Type: application/json\r\n";
+    if (($cfg['token'] ?? '') !== '') $headers .= 'Authorization: Bearer ' . $cfg['token'] . "\r\n";
+    $payload = json_encode(['topic' => $topic, 'title' => $title, 'message' => $body,
+                            'priority' => $priority, 'tags' => $tags] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $ctx = stream_context_create(['http' => [
+        'method' => 'POST', 'header' => $headers, 'content' => $payload,
+        'timeout' => 15, 'ignore_errors' => true,
+    ]]);
+    $resp   = @file_get_contents($server, false, $ctx);
+    $status = isset($http_response_header[0]) && preg_match('/\s(\d{3})\b/', $http_response_header[0], $m) ? (int)$m[1] : 0;
+    if ($status !== 200) throw new RuntimeException("ntfy: HTTP $status " . substr(trim((string)$resp), 0, 200));
+}
+
+// ---------- Tlačítka v notifikaci wallboxu („Nabíjet teď") ----------
+// Tlačítko v ntfy pošle z telefonu POST na /solax?evse=<token>. Token je podepsaný
+// (HMAC klíčem odvozeným z authSecret), nese jen čas, do kdy se smí nabíjet, a ID
+// notifikace; platí jen do toho času. Téma ntfy je čitelné každému, kdo zná jeho
+// název – kdo by token odchytil, může nanejvýš povolit nabíjení do konce tarifu.
+
+function evseActionKey(string $authSecret): string {
+    return hash_hmac('sha256', 'rpiSolax evse action', $authSecret);
+}
+
+function base64UrlEncode(string $s): string {
+    return rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+}
+
+/** Token pro tlačítko: povolit nabíjení do $until, potvrzení nahradí notifikaci $seq. */
+function evseActionToken(string $authSecret, int $until, string $seq): string {
+    $payload = base64UrlEncode(json_encode(['u' => $until, 's' => $seq]));
+    return $payload . '.' . base64UrlEncode(hash_hmac('sha256', $payload, evseActionKey($authSecret), true));
+}
+
+/** Ověří token tlačítka; vrací ['until' => ts, 'seq' => id] nebo null (podpis, platnost). */
+function evseActionVerify(string $authSecret, string $token, int $now): ?array {
+    $parts = explode('.', $token);
+    if (count($parts) !== 2 || $authSecret === '') return null;
+    $sig = base64UrlEncode(hash_hmac('sha256', $parts[0], evseActionKey($authSecret), true));
+    if (!hash_equals($sig, $parts[1])) return null;
+    $d = json_decode((string)base64_decode(strtr($parts[0], '-_', '+/')), true);
+    if (!is_array($d) || !is_int($d['u'] ?? null) || !is_string($d['s'] ?? null)) return null;
+    if ($d['u'] <= $now || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', $d['s'])) return null;
+    return ['until' => $d['u'], 'seq' => $d['s']];
 }

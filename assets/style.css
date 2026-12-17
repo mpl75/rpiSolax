@@ -87,6 +87,13 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   white-space: nowrap;
   padding: .05rem .4rem;
 }
+/* Vysoký tarif HDO v kartě Distribuční síť – má být vidět na první pohled */
+.group h3 .badge.hightariff {
+  color: #fff;
+  background: var(--brick);
+  border-color: var(--brick);
+  font-weight: 700;
+}
 /* SoC + teplota vpravo v hlavičce panelu (bez popisku „teplota") */
 .group h3 .hmeta {
   margin-left: auto;

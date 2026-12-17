@@ -163,6 +163,13 @@ if (isset($_GET['asset'])) {
     exit;
 }
 
+// ---------- Tlačítko „Nabíjet teď" z notifikace wallboxu (VEŘEJNÉ – telefon
+//            nemá session; oprávnění nese podepsaný token, viz evseActionToken) ----------
+if (isset($_GET['evse'])) {
+    handleEvseAction((string)$_GET['evse'], $config, $LOG_DIR);
+    exit;
+}
+
 // ---------- Brána: bez přihlášení dál nepustíme ----------
 if (empty($_SESSION['authenticated'])) {
     showLoginForm($loginError);
@@ -332,8 +339,19 @@ function handleApi(array $q, string $logDir): array {
             $st = json_decode((string)@file_get_contents("$logDir/boiler/state.json"), true);
             $boiler['solar'] = !empty($st['solar']);
         }
-        return ['ok' => true, 'sample' => $sample, 'evse' => deviceCurrent($logDir, 'evse'),
-                'boiler' => $boiler];
+        // řízení wallboxu podle HDO (evse.php) – povolení z notifikace drží v control.json
+        $evse = deviceCurrent($logDir, 'evse');
+        if ($evse !== null) {
+            $ctl = json_decode((string)@file_get_contents("$logDir/evse/control.json"), true);
+            $evse['control'] = [
+                'enabled'       => !empty($GLOBALS['config']['evse']['control']['enabled']),
+                'overrideUntil' => (int)($ctl['overrideUntil'] ?? 0),
+            ];
+        }
+        // tarif HDO (nízký/vysoký) celý den – kvůli odznaku v kartě Distribuční síť a řízení auta
+        $tariff = is_array($sched) ? lowTariffAt($sched, time()) : null;
+        return ['ok' => true, 'sample' => $sample, 'evse' => $evse,
+                'boiler' => $boiler, 'tariff' => $tariff];
     }
 
     if ($api === 'series') {
@@ -505,6 +523,34 @@ function dayLastRow(string $logDir, string $date): ?array {
         return $rows ? end($rows) : null;
     }
     return null;
+}
+
+/** Povolení nabíjení z tlačítka v ntfy: ověří token a předá ho službě evse.php
+ *  souborem logs/evse/control-request.json (ta ho do pár sekund provede a pošle
+ *  potvrzení). Když kliknou dva lidé naráz, platí delší povolení. */
+function handleEvseAction(string $token, array $config, string $logDir): void {
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        echo "Jen POST\n";
+        return;
+    }
+    $req = evseActionVerify((string)($config['authSecret'] ?? ''), $token, time());
+    if ($req === null) {
+        http_response_code(403);
+        echo "Neplatné nebo prošlé tlačítko\n";
+        return;
+    }
+    $file = "$logDir/evse/control-request.json";
+    $prev = json_decode((string)@file_get_contents($file), true);
+    if (is_array($prev) && (int)($prev['until'] ?? 0) > $req['until']) { echo "OK\n"; return; }   // delší povolení už čeká
+    if (@file_put_contents("$file.tmp", json_encode($req + ['at' => time()])) === false || !@rename("$file.tmp", $file)) {
+        http_response_code(500);
+        echo "Povolení nejde uložit\n";
+        return;
+    }
+    echo "OK\n";
 }
 
 function serveAsset(string $name): void {

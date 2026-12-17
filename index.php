@@ -421,6 +421,10 @@ function handleApi(array $q, string $logDir): array {
                 $out[$dev . 'Energy'] = deviceDayEnergy($logDir, $dev, date('Y-m-d', $from));
             }
         }
+        // Úseky vysokého tarifu (pruhy ve výkonovém grafu Živě/Den) – podle dnešního
+        // plánu HDO, i pro starší dny
+        $sched = $GLOBALS['config']['boiler']['schedule'] ?? null;
+        if (!$step && is_array($sched)) $out['highTariff'] = highTariffSpans($sched, $from, $to);
         return $out;
     }
 
@@ -523,6 +527,18 @@ function dayLastRow(string $logDir, string $date): ?array {
         return $rows ? end($rows) : null;
     }
     return null;
+}
+
+/** Úseky vysokého tarifu [[od, do], …] v intervalu $from–$to (oříznuté na něj). */
+function highTariffSpans(array $sched, int $from, int $to): array {
+    $out = [];
+    for ($t = $from, $i = 0; $t < $to && $i < 100; $i++) {
+        $p = lowTariffAt($sched, $t);
+        if ($p === null) break;
+        if (!$p['on']) $out[] = [$t, min($to, $p['next'])];
+        $t = $p['next'];
+    }
+    return $out;
 }
 
 /** Povolení nabíjení z tlačítka v ntfy: ověří token a předá ho službě evse.php

@@ -491,7 +491,7 @@ async function loadSeries(range) {
       { label: 'Auto', stroke: '#a277e6', width: 1.5 },
       { label: 'Bojler', stroke: '#c94a36', width: 1.5 },
     ];
-    rebuild('chartPower', 'power', pData, pSeries);
+    rebuild('chartPower', 'power', pData, pSeries, d.highTariff?.length ? tariffBands(d.highTariff) : undefined);
   }
 
   // Soběstačnost je kumulativní od půlnoci – přes den konverguje ke konečné
@@ -526,6 +526,22 @@ function dailySteps(ts, vals) {
     }
   }
   return out;
+}
+
+// Pruhy vysokého tarifu HDO pod křivkami výkonového grafu (cihlová jako odznak v kartě
+// Distribuční síť). Kreslí se v drawClear, takže mřížka i křivky jdou přes ně.
+function tariffBands(spans) {
+  return { hooks: { drawClear: [(u) => {
+    const { ctx, bbox } = u;
+    ctx.save();
+    ctx.fillStyle = 'rgba(201, 74, 54, .16)';
+    for (const [a, b] of spans) {
+      const l = Math.max(bbox.left, u.valToPos(a, 'x', true));
+      const r = Math.min(bbox.left + bbox.width, u.valToPos(b, 'x', true));
+      if (r > l) ctx.fillRect(l, bbox.top, r - l, bbox.height);
+    }
+    ctx.restore();
+  }] } };
 }
 
 function rebuild(elId, key, data, series, extra) {

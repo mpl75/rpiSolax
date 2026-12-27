@@ -113,6 +113,34 @@ function lowTariffAt(array $sched, int $ts): ?array {
     return boilerScheduleAt(['window' => ['00:00', '24:00']] + $sched, $ts);
 }
 
+/** Plán osvětlení kurníku (config.json → coop.schedule) v čase $ts. Každý den stejně,
+ *  v místním čase: od on[0] se rozsvěcí, v on[1] svítí naplno, od off[0] zhasíná,
+ *  v off[1] je zhasnuto. Vrací ['phase' => 'up'|'on'|'down'|'off', 'level' => 0..1
+ *  (podíl plného jasu podle plánu), 'since' => začátek fáze, 'next' => ts příští
+ *  změny], null bez (platného) plánu. */
+function coopScheduleAt(array $sched, int $ts): ?array {
+    if (count($sched['on'] ?? []) !== 2 || count($sched['off'] ?? []) !== 2) return null;
+    $min = [hmToMinutes($sched['on'][0]), hmToMinutes($sched['on'][1]),
+            hmToMinutes($sched['off'][0]), hmToMinutes($sched['off'][1])];
+    if (!($min[0] <= $min[1] && $min[1] < $min[2] && $min[2] <= $min[3])) return null;
+    $phases = ['up', 'on', 'down', 'off'];   // fáze začínající v daném bodě plánu
+    $points = [];
+    $base = strtotime(date('Y-m-d', $ts) . ' 00:00:00');
+    for ($d = -1; $d <= 1; $d++) {
+        [$y, $mo, $dd] = array_map('intval', explode('-', date('Y-m-d', strtotime("$d day", $base))));
+        foreach ($min as $i => $m) $points[] = [mktime(0, $m, 0, $mo, $dd, $y), $phases[$i]];
+    }
+    $cur = null;
+    foreach ($points as $p) {
+        if ($p[0] <= $ts) { $cur = $p; continue; }   // u stejných časů vyhraje pozdější bod
+        if ($cur === null) continue;
+        $frac = ($ts - $cur[0]) / ($p[0] - $cur[0]);
+        $level = ['up' => $frac, 'on' => 1.0, 'down' => 1.0 - $frac, 'off' => 0.0][$cur[1]];
+        return ['phase' => $cur[1], 'level' => $level, 'since' => $cur[0], 'next' => $p[0]];
+    }
+    return null;   // nenastane – zítřek je vždy v budoucnu
+}
+
 /** Odeslání do ntfy (JSON na kořen serveru – titulek s diakritikou nejde přes hlavičku).
  *  $extra se přidá do zprávy (např. actions = tlačítka, sequence_id = zpráva, která
  *  nahradí dřívější se stejným ID na všech telefonech). */

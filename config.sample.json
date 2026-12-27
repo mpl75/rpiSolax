@@ -30,5 +30,15 @@
   },
   "evse": {
     "control": { "enabled": false, "actionUrl": "https://example.cz/solax", "warnMinutes": 10 }
+  },
+  "coop": {
+    "ip": "192.168.1.51",
+    "deviceId": "REPLACE_WITH_TUYA_DEVICE_ID",
+    "localKey": "REPLACE_16_CHARS",
+    "version": "3.5",
+    "schedule": { "on": ["06:00", "06:15"], "off": ["19:45", "20:00"] },
+    "temp": 0,
+    "rampStepS": 10,
+    "checkS": 60
   }
 }

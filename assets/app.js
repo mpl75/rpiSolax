@@ -52,12 +52,14 @@ const ICONS = {
   // auto z boku s koly
   auto: '<path d="M5 16 H3 V12 L6 7 H15 L19 11 H21 V16 H19"/><line x1="9" y1="16" x2="15" y2="16"/><circle cx="7" cy="16" r="2"/><circle cx="17" cy="16" r="2"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="4" y1="11" x2="19" y2="11"/>',
   // nádrž bojleru s plamínkem
+  // kurník: domek se stříškou, kulatá dvířka a lávka
+  kurnik: '<path d="M3 11 L12 4 L21 11"/><path d="M5 9.5 V19 H19 V9.5"/><path d="M10 19 V14.5 A2 2 0 0 1 14 14.5 V19"/><path d="M14 19 L20 22"/>',
   bojler: '<rect x="6" y="2" width="12" height="17" rx="3"/><line x1="9" y1="19" x2="9" y2="22"/><line x1="15" y1="19" x2="15" y2="22"/><path d="M12 7 C10 9.5 9.5 11 10.3 12.6 A2 2 0 0 0 13.7 12.6 C14.5 11 14 9.5 12 7 Z"/>',
 };
 // Barva ikony = barva téhož toku v grafech; Střídač nemá vlastní křivku, zůstává neutrální
 const ICON_COLORS = {
   panely: '--accent', baterie: '--green', stridac: '--text', sit: '--red',
-  dum: '--blue', auto: '--purple', bojler: '--brick',
+  dum: '--blue', auto: '--purple', bojler: '--brick', kurnik: '--warm',
 };
 const icon = (name, label) =>
   `<svg class="hicon" style="color:var(${ICON_COLORS[name]})" viewBox="0 0 24 24" aria-hidden="true"><title>${label}</title>${ICONS[name]}</svg>`;
@@ -83,7 +85,7 @@ function fmtDur(h) {
 
 // ---------- živé dlaždice ----------
 async function refreshCurrent() {
-  let s, ev, bo, tariff;
+  let s, ev, bo, tariff, coop;
   try {
     const r = await fetch('?api=current', { cache: 'no-store' });
     const j = await r.json();
@@ -91,6 +93,7 @@ async function refreshCurrent() {
     ev = j.evse;
     bo = j.boiler;
     tariff = j.tariff;
+    coop = j.coop;
   } catch (e) { setStatus('chyba spojení', 'stale'); return; }
 
   if (!s) { setStatus('zatím žádná data', 'stale'); return; }
@@ -160,7 +163,8 @@ async function refreshCurrent() {
           <span>soběst. <b>${pct(ssr).n}</b>${ssr == null ? '' : ' %'}</span>
         </span>
       </div>
-    </div>`;
+    </div>
+    ${coopTile(coop)}`;
 }
 
 // Stavy wallboxu (input 0x1D, Solax HAC), zkrácené do badge v hlavičce
@@ -239,6 +243,41 @@ function boilerTile(b) {
           <span>celk. <b>${kWh(b.totalEnergy).n}</b> kWh</span>
         </span>
         <span class="pcol right">${stale ? '' : b.solar ? '<span><b>ze slunce</b></span>' : boilerPlan(b.plan)}</span>
+      </div>
+    </div>`;
+}
+
+const COOP_STALE_S = 180;   // služba kurníku zapisuje stav aspoň každou minutu
+const COOP_PHASE = { up: 'Rozsvěcí', on: 'Svítí', down: 'Zhasíná', off: 'Zhasnuto' };
+// co nastane v příští změně plánu (fáze → text): „rozsvítí 6:00", „naplno 6:15"…
+const COOP_NEXT = { off: 'rozsvítí', up: 'naplno', on: 'zhasíná od', down: 'zhasne' };
+
+// Dlaždice „Kurník" (žárovka Tuya, spíná coop.php podle pevného plánu). Žárovka
+// v dlaždici svítí podle skutečného jasu, badge ukazuje fázi plánu.
+function coopTile(c) {
+  if (!c) return '';
+  const stale = !c.online || c.age == null || c.age > COOP_STALE_S;
+  const lit = !stale && c.switch;
+  const level = lit ? c.bright / 1000 : 0;                // 0..1 pro vizualizaci
+  const jas = lit ? Math.max(1, Math.round(c.bright / 10)) : 0;
+  const phase = c.plan ? c.plan.phase : null;
+  const badge = stale ? 'Offline' : !lit ? 'Zhasnuto'
+    : phase === 'up' || phase === 'down' ? COOP_PHASE[phase] : 'Svítí';
+  const next = c.plan ? `<span>${COOP_NEXT[c.plan.phase]} <b>${planTime(c.plan.next)}</b></span>` : '';
+  const seen = stale && c.lastSeen ? `<span>naposledy <b>${whenTxt(c.lastSeen)}</b></span>` : '';
+  return `
+    <div class="group coop${stale ? ' stale' : ''}">
+      <h3>${icon('kurnik', 'Kurník')}<span class="htitle">Kurník</span><span class="badge">${badge}</span></h3>
+      <div class="coopviz">
+        <svg class="bulb${lit ? ' lit' : ''}" style="--b:${level.toFixed(3)}" viewBox="0 0 24 24" role="img" aria-label="žárovka ${jas} %">
+          <path class="glass" d="M12 2.5 A6.8 6.8 0 0 0 8.2 15 C8.8 15.5 9.2 16.2 9.2 17 V17.5 H14.8 V17 C14.8 16.2 15.2 15.5 15.8 15 A6.8 6.8 0 0 0 12 2.5 Z"/>
+          <path class="base" d="M9.5 19.5 H14.5 M10.3 21.5 H13.7"/>
+        </svg>
+        <span class="coopnum">${stale ? '–' : jas}<small>${stale ? '' : ' %'}</small></span>
+      </div>
+      <div class="pfoot">
+        <span class="pcol">${seen}</span>
+        <span class="pcol right">${next}</span>
       </div>
     </div>`;
 }

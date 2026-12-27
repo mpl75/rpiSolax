@@ -18,9 +18,10 @@ solax.sh              # logger (5s smyčka, TUI + volitelně log do CSV)
 solax-aggregate.sh    # denní agregace raw 5s -> 10min
 evse.php              # logger a řízení wallboxu Solax HAC (Modbus TCP, 5s -> logs/evse/raw/, HDO + ntfy tlačítka)
 boiler.php            # logger bojleru přes Tuya zásuvku (lokálně, 10s -> logs/boiler/raw/)
+coop.php              # osvětlení kurníku žárovkou Tuya (lokálně, protokol 3.5, pevný plán s náběhem)
 alerts.php            # kontrola provozu každých 5 min -> upozornění přes ntfy
 lib.php               # sdílené pomocné funkce PHP skriptů
-systemd/              # 7 unit souborů
+systemd/              # unit soubory služeb a časovačů
 deploy/               # tento návod + Apache snippet
 .htaccess             # zákaz přímého přístupu k .json/.csv/.conf/.sh
 ```
@@ -102,6 +103,20 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now solax-boiler.service
 journalctl -u solax-boiler -n 20 --no-pager
 ls /var/www/html/rpiSolax/logs/boiler/raw/   # dnešní .csv bojleru
+```
+
+Volitelně osvětlení kurníku chytrou žárovkou Tuya (protokol 3.5). V `config.json`
+sekce `coop`: `ip`, `deviceId`, `localKey` (stejně jako u bojleru z iot.tuya.com),
+`schedule` (`on` = začátek a konec rozsvěcení, `off` = začátek a konec zhasínání),
+`temp` (0 = nejteplejší bílá), `rampStepS` (krok jasu při náběhu) a `checkS`
+(kontrola stavu mimo náběh). Žárovku srovnává podle plánu i po ručním zásahu
+z appky Tuya nebo po výpadku proudu. Po změně configu restartovat `solax-coop`.
+```bash
+sudo cp /var/www/html/rpiSolax/systemd/solax-coop.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now solax-coop.service
+journalctl -u solax-coop -n 20 --no-pager
+cat /var/www/html/rpiSolax/logs/coop/state.json
 ```
 
 Upozornění do mobilu (ntfy). V `config.json` je `notify.ntfy` s náhodným

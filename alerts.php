@@ -96,6 +96,20 @@ if (($config['boiler']['ip'] ?? '') !== '') {
     ];
 }
 
+// Osvětlení kurníku: coop.php zapisuje čas, kdy žárovka naposledy odpověděla.
+// Pokryje spadlou službu i žárovku bez proudu / Wi-Fi.
+if (($config['coop']['ip'] ?? '') !== '') {
+    $co = json_decode((string)@file_get_contents($logDir . '/coop/state.json'), true);
+    $seen = (int)($co['lastSeen'] ?? 0);
+    $checks['coopStale'] = [
+        'bad' => $now - $seen > STALE_S,
+        'on'  => ['Solax: žárovka v kurníku nedostupná', 'Žárovka v kurníku neodpovídá déle než '
+                  . (STALE_S / 60) . ' min (naposledy ' . ($seen ? date('j. n. H:i', $seen) : 'nikdy') . '). '
+                  . 'Zkontroluj napájení, Wi-Fi v kurníku a službu solax-coop.'],
+        'off' => ['Solax: žárovka v kurníku zase odpovídá', 'Spojení se žárovkou v kurníku je obnovené.'],
+    ];
+}
+
 // Plán HDO má omezenou platnost (validUntil) – po ní boiler.php spíná dál podle
 // starého plánu. Upozornit s předstihem a pak znovu v den vypršení.
 $until = $config['boiler']['schedule']['validUntil'] ?? '';

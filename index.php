@@ -242,6 +242,24 @@ function deviceCurrent(string $logDir, string $dev): ?array {
     return null;
 }
 
+/** Osvětlení kurníku (coop.php): poslední stav žárovky + plán kvůli „další změna v…".
+ *  null, když modul není nastavený. */
+function coopCurrent(string $logDir): ?array {
+    $cfg = $GLOBALS['config']['coop'] ?? null;
+    if (!is_array($cfg) || ($cfg['ip'] ?? '') === '') return null;
+    $st = json_decode((string)@file_get_contents("$logDir/coop/state.json"), true);
+    $st = is_array($st) ? $st : [];
+    return [
+        'age'      => isset($st['ts']) ? time() - (int)$st['ts'] : null,   // stáří záznamu služby
+        'online'   => !empty($st['online']),
+        'lastSeen' => (int)($st['lastSeen'] ?? 0),
+        'switch'   => !empty($st['switch']),
+        'bright'   => (int)($st['bright'] ?? 0),
+        'mode'     => (string)($st['mode'] ?? ''),
+        'plan'     => coopScheduleAt(is_array($cfg['schedule'] ?? null) ? $cfg['schedule'] : [], time()),
+    ];
+}
+
 /** CSV zařízení pro den: 10min agregát, když už existuje, jinak syrový log. */
 function deviceDayFile(string $logDir, string $dev, string $date): string {
     $agg = "$logDir/$dev/agg/$date.csv";
@@ -351,7 +369,7 @@ function handleApi(array $q, string $logDir): array {
         // tarif HDO (nízký/vysoký) celý den – kvůli odznaku v kartě Distribuční síť a řízení auta
         $tariff = is_array($sched) ? lowTariffAt($sched, time()) : null;
         return ['ok' => true, 'sample' => $sample, 'evse' => $evse,
-                'boiler' => $boiler, 'tariff' => $tariff];
+                'boiler' => $boiler, 'tariff' => $tariff, 'coop' => coopCurrent($logDir)];
     }
 
     if ($api === 'series') {

@@ -1,0 +1,17 @@
+[Unit]
+Description=Solax coop light (Tuya bulb, local protocol 3.5, fixed daily schedule with fade)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/html/rpiSolax
+ExecStart=/usr/bin/php /var/www/html/rpiSolax/coop.php
+Restart=always
+RestartSec=10
+# IP, localKey a plán žárovky se čtou z config.json ("coop"), log/logdir ze solax.conf.
+# Výpadek žárovky službu neshodí – jen se jednou zapíše do journalu a služba zkouší dál.
+
+[Install]
+WantedBy=multi-user.target

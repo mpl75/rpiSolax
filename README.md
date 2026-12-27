@@ -13,7 +13,8 @@ Reads real-time data straight from the inverter's local API
 | `solax.sh` | Live TUI monitor (~5 s refresh); optionally logs each sample to CSV (`log=1`). |
 | `evse.php` | Optional Solax X3-HAC wallbox logger (Modbus TCP) → `logs/evse/raw/`; feeds the dashboard's "Auto" tile. With `evse.control.enabled` it also blocks charging in the high tariff (HDO plan from `boiler.schedule`) and asks via ntfy with [Charge now] / [Charge all day] buttons (handled by `index.php?evse=<signed token>`). |
 | `boiler.php` | Optional boiler logger via a Tuya smart plug (local protocol 3.4, read-only) → `logs/boiler/raw/`; integrates power into kWh, feeds the "Bojler" tile. |
-| `alerts.php` | Health checks every 5 min (systemd timer) → push via ntfy on change: logger outage (inverter, wallbox, boiler), inverter/wallbox fault, zero PV during the day, backup not running. |
+| `coop.php` | Optional coop light via a Tuya smart bulb (local protocol 3.5): fixed daily schedule with a 15-min fade in/out, warm white; checks and corrects the bulb every minute → `logs/coop/state.json`, feeds the "Kurník" tile. |
+| `alerts.php` | Health checks every 5 min (systemd timer) → push via ntfy on change: logger outage (inverter, wallbox, boiler), coop bulb unreachable, inverter/wallbox fault, zero PV during the day, backup not running. |
 | `lib.php` | Shared helpers (tail-reading CSV, `solax.conf` parser) for the PHP entry points. |
 | `solax-aggregate.sh` | Daily job: condenses raw ~5 s logs older than a day into ~10-min records and gzips the rest. |
 | `index.php` + `assets/` | Web dashboard: current values + history charts (uPlot), login-protected. |

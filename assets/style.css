@@ -11,6 +11,7 @@
   --red: #ff6b6b;
   --purple: #a277e6;
   --brick: #c94a36;
+  --warm: #ffc46b;   /* teplá bílá žárovky v kurníku */
 }
 
 * { box-sizing: border-box; }
@@ -128,6 +129,32 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
 .metrics .num.hl { color: var(--accent); }
 .metrics .num.pos { color: var(--blue); }
 .metrics .num.neg { color: var(--red); }
+/* Kurník: žárovka svítí podle skutečného jasu (--b = 0..1 z app.js) */
+.coopviz {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .9rem;
+  padding: .3rem 0 .4rem;
+}
+.coopviz .bulb { width: 3.4rem; height: 3.4rem; overflow: visible; }
+.coopviz .bulb .glass { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; }
+.coopviz .bulb .base { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; }
+.coopviz .bulb.lit .glass {
+  fill: var(--warm);
+  fill-opacity: calc(.25 + .75 * var(--b));
+  stroke: var(--warm);
+}
+.coopviz .bulb.lit {
+  filter: drop-shadow(0 0 calc(2px + 14px * var(--b)) rgb(255 196 107 / calc(.3 + .7 * var(--b))));
+}
+.coopnum {
+  font-size: 1.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--warm);
+}
+.coopnum small { font-size: .5em; color: var(--muted); font-weight: 400; }
 /* dlaždice bez čerstvých dat (wallbox neodpovídá) */
 .group.stale { opacity: .55; }
 .metrics .unit { justify-self: start; color: var(--muted); font-size: .9em; white-space: nowrap; }
@@ -327,4 +354,9 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   .tiles > .group:nth-child(5):nth-last-child(3),
   .tiles > .group:nth-child(6):nth-last-child(2),
   .tiles > .group:nth-child(7):last-child { grid-column: span 2; }
+  /* s Kurníkem na konci (8 dlaždic) stejně, Kurník pak přes celou šířku */
+  .tiles > .group:nth-child(5):nth-last-child(4),
+  .tiles > .group:nth-child(6):nth-last-child(3),
+  .tiles > .group:nth-child(7):nth-last-child(2) { grid-column: span 2; }
+  .tiles > .group.coop:nth-child(8) { grid-column: span 6; }
 }

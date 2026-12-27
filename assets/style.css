@@ -354,9 +354,16 @@ main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
   .tiles > .group:nth-child(5):nth-last-child(3),
   .tiles > .group:nth-child(6):nth-last-child(2),
   .tiles > .group:nth-child(7):last-child { grid-column: span 2; }
-  /* s Kurníkem na konci (8 dlaždic) stejně, Kurník pak přes celou šířku */
-  .tiles > .group:nth-child(5):nth-last-child(4),
+  /* s Kurníkem za Bojlerem (8 dlaždic): Auto | Bojler | Kurník po třetinách,
+     pod nimi Střídač | Síť | Dům taky po třetinách */
+  .tiles > .group:nth-child(3):nth-last-child(6),
+  .tiles > .group:nth-child(4):nth-last-child(5),
+  .tiles > .group.coop:nth-child(5):nth-last-child(4),
   .tiles > .group:nth-child(6):nth-last-child(3),
-  .tiles > .group:nth-child(7):nth-last-child(2) { grid-column: span 2; }
-  .tiles > .group.coop:nth-child(8) { grid-column: span 6; }
+  .tiles > .group:nth-child(7):nth-last-child(2),
+  .tiles > .group:nth-child(8):last-child { grid-column: span 2; }
+  /* žárovka a číslo do třetiny */
+  .coopviz { gap: .4rem; padding: .2rem 0 .3rem; }
+  .coopviz .bulb { width: 2.4rem; height: 2.4rem; }
+  .coopnum { font-size: 1.35rem; }
 }

@@ -91,22 +91,14 @@ if ($csrfOk && isset($_POST['logout'])) {
 if ($csrfOk && isset($_POST['auth_email'])) {
     $email = trim((string)$_POST['auth_email']);
     $u = authFindUser($config, $email);
-    $requestId = bin2hex(random_bytes(8));   // neznámá adresa: falešná žádost, kód nikdy neprojde
     try {
-        $req = $u ? authCreateRequest($LOG_DIR, $u['user'], (string)($_SERVER['REMOTE_ADDR'] ?? '')) : null;
-        if ($req) {
-            $requestId = $req['id'];
-            $link = authPublicUrl($config) . '?login=' . $req['link'];
-            if (!authSendLoginMail($config, $u['user'], $link, $req['code'])) {
-                $authMsg = ['err', 'E-mail se nepodařilo odeslat. Zkus to později.'];
-            }
-        }
-        if ($authMsg === null) {
-            $_SESSION['auth_request'] = $requestId;
-            $_SESSION['auth_email']   = substr($email, 0, 100);
-            header('Location: /solax');
-            exit;
-        }
+        $req = authCreateRequest($LOG_DIR, $u ? $u['user'] : null, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        // chyba odeslání se uživateli neukazuje (prozradila by, že adresa existuje) – jen do logu
+        if ($req['send']) authSendLoginMail($config, $u['user'], authPublicUrl($config) . '?login=' . $req['link'], $req['code']);
+        $_SESSION['auth_request'] = $req['id'];
+        $_SESSION['auth_email']   = substr($email, 0, 100);
+        header('Location: /solax');
+        exit;
     } catch (RuntimeException $e) {
         $authMsg = ['err', $e->getMessage() === 'limit-ip' ? 'Příliš mnoho žádostí. Zkus to za 15 minut.'
             : 'Přihlášení teď nefunguje, zkus to později.'];
@@ -122,14 +114,9 @@ if ($isPost && isset($_POST['auth_reset'])) {
 
 // Kód z mailu – platí jen v prohlížeči, který o mail požádal
 if ($csrfOk && isset($_POST['auth_code']) && !empty($_SESSION['auth_request'])) {
-    $res = authCheckCode($LOG_DIR, (string)$_SESSION['auth_request'], (string)$_POST['auth_code']);
-    if (isset($res['user'])) loginDevice($LOG_DIR, $config, $res['user'], $secure);
-    if ($res === null) {
-        unset($_SESSION['auth_request']);
-        $authMsg = ['err', 'Kód už neplatí. Požádej o nový e-mail.'];
-    } else {
-        $authMsg = ['err', 'Špatný kód, zbývá pokusů: ' . $res['left'] . '.'];
-    }
+    $user = authCheckCode($LOG_DIR, (string)$_SESSION['auth_request'], (string)$_POST['auth_code']);
+    if ($user !== null) loginDevice($LOG_DIR, $config, $user, $secure);
+    $authMsg = ['err', 'Kód nesouhlasí nebo už neplatí. Zkontroluj ho, případně požádej o nový e-mail.'];
 }
 
 // Odkaz z mailu: přihlásí až tlačítko na stránce (skener pošty ho tak nespotřebuje)

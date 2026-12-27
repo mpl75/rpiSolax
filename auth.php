@@ -27,12 +27,15 @@ require_once __DIR__ . '/lib.php';   // base64UrlEncode, readShellConf
 const AUTH_COOKIE        = 'solax_auth';
 const AUTH_REQUEST_TTL   = 15 * 60;        // platnost odkazu a kódu z mailu
 const AUTH_CODE_ATTEMPTS = 5;              // špatných kódů, než žádost propadne
+const AUTH_CODE_FAILS_DAY = 10;            // špatných kódů uživatele za 24 h, pak platí jen odkaz
 const AUTH_COOKIE_TTL    = 400 * 86400;    // strop prohlížečů pro platnost cookie
 const AUTH_DEVICE_IDLE   = 365 * 86400;    // nepoužívané zařízení se pak smaže
 const AUTH_TOUCH_S       = 3600;           // „naposledy použito“ se zapisuje nejvýš po hodině
-const AUTH_LIMIT_WINDOW  = 15 * 60;        // okno pro omezení počtu mailů
-const AUTH_LIMIT_IP      = 5;              // žádostí z jedné IP za okno
-const AUTH_LIMIT_USER    = 3;              // mailů na jednu adresu za okno
+const AUTH_LIMIT_WINDOW  = 15 * 60;        // okno pro limit IP a adresa + IP
+const AUTH_LIMIT_IP      = 5;              // žádostí z jedné IP za okno (všechny adresy)
+const AUTH_LIMIT_USER_IP = 3;              // mailů na adresu z jedné IP za okno
+const AUTH_LIMIT_USER_WINDOW = 3600;       // okno pro celkový strop na adresu
+const AUTH_LIMIT_USER    = 10;             // mailů na adresu celkem za hodinu
 const AUTH_MSMTP         = '/usr/bin/msmtp';
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
@@ -94,33 +97,49 @@ function authFindUser(array $config, string $email): ?array {
 //  Žádost o přihlášení (odkaz + kód)
 // ---------------------------------------------------------------------
 
-/** Založí žádost o přihlášení. Vrací ['id', 'link' (token do URL), 'code'], nebo
- *  null, když je překročený limit pro tuto adresu (mail pak neodejde, ale uživateli
- *  se to neprozradí). Výjimka 'limit-ip' = příliš mnoho žádostí z jedné IP. */
-function authCreateRequest(string $logDir, string $user, string $ip): ?array {
+/** Založí žádost o přihlášení – pro známou i neznámou adresu stejně, ať se z chování
+ *  nedá poznat, kdo je uživatel ($user = null: návnada s kódem, který nikdy neprojde).
+ *  Vrací ['id', 'link' (token do URL), 'code', 'send' => poslat mail?]. Mail se
+ *  nepošle neznámé adrese ani nad limit (adresa + IP, celkový strop na adresu).
+ *  Odmítnuté žádosti se do limitu adresy nepočítají, takže cizí pokusy nemůžou
+ *  uživateli mail zablokovat. Výjimka 'limit-ip' = moc žádostí z jedné IP (u všech
+ *  adres). $cli = nouzový příkaz na Pi, bez limitů. */
+function authCreateRequest(string $logDir, ?string $user, string $ip, bool $cli = false): array {
     $now    = time();
     $id     = bin2hex(random_bytes(8));
     $secret = base64UrlEncode(random_bytes(24));
     $code   = sprintf('%06d', random_int(0, 999999));
     $ipHash = hash('sha256', $ip);
-    return authUpdate(authRequestsFile($logDir), function (array &$d) use ($now, $id, $secret, $code, $ipHash, $user) {
+    return authUpdate(authRequestsFile($logDir), function (array &$d) use ($now, $id, $secret, $code, $ipHash, $user, $cli) {
         $d['requests'] = array_filter($d['requests'] ?? [], function ($r) use ($now) { return $r['exp'] > $now; });
         $d['sent'] = array_values(array_filter($d['sent'] ?? [], function ($s) use ($now) {
-            return $s['ts'] > $now - AUTH_LIMIT_WINDOW;
+            return $s['ts'] > $now - AUTH_LIMIT_USER_WINDOW;
         }));
-        $byIp   = count(array_filter($d['sent'], function ($s) use ($ipHash) { return $s['ip'] === $ipHash; }));
-        $byUser = count(array_filter($d['sent'], function ($s) use ($user) { return $s['user'] === $user; }));
-        if ($byIp >= AUTH_LIMIT_IP) throw new RuntimeException('limit-ip');
-        $d['sent'][] = ['ts' => $now, 'ip' => $ipHash, 'user' => $user];
-        if ($byUser >= AUTH_LIMIT_USER) return null;
+        $count = function (callable $match) use ($d) { return count(array_filter($d['sent'], $match)); };
+        $send = $user !== null;
+        if (!$cli) {
+            $byIp = $count(function ($s) use ($ipHash, $now) {
+                return $s['ip'] === $ipHash && $s['ts'] > $now - AUTH_LIMIT_WINDOW;
+            });
+            if ($byIp >= AUTH_LIMIT_IP) throw new RuntimeException('limit-ip');
+            if ($send) {
+                $byUserIp = $count(function ($s) use ($ipHash, $user, $now) {
+                    return !empty($s['sent']) && $s['user'] === $user && $s['ip'] === $ipHash
+                        && $s['ts'] > $now - AUTH_LIMIT_WINDOW;
+                });
+                $byUser = $count(function ($s) use ($user) { return !empty($s['sent']) && $s['user'] === $user; });
+                $send = $byUserIp < AUTH_LIMIT_USER_IP && $byUser < AUTH_LIMIT_USER;
+            }
+            $d['sent'][] = ['ts' => $now, 'ip' => $ipHash, 'user' => $user, 'sent' => $send];
+        }
         $d['requests'][$id] = [
-            'user'     => $user,
-            'link'     => hash('sha256', $secret),
-            'code'     => hash_hmac('sha256', $code, $id),
+            'user'     => $send ? $user : null,
+            'link'     => hash('sha256', $send ? $secret : random_bytes(16)),
+            'code'     => $send ? hash_hmac('sha256', $code, $id) : '',
             'exp'      => $now + AUTH_REQUEST_TTL,
             'attempts' => 0,
         ];
-        return ['id' => $id, 'link' => "$id.$secret", 'code' => $code];
+        return ['id' => $id, 'link' => "$id.$secret", 'code' => $code, 'send' => $send];
     });
 }
 
@@ -143,22 +162,28 @@ function authConsumeLink(string $logDir, string $token): ?string {
     });
 }
 
-/** Ověří kód k žádosti $id (té, kterou založila tato session). Vrací ['user' => …]
- *  při úspěchu, ['left' => zbývající pokusy] při špatném kódu, null když žádost
- *  propadla. */
-function authCheckCode(string $logDir, string $id, string $code): ?array {
+/** Ověří kód k žádosti $id (té, kterou založila tato session). Vrací uživatele, nebo
+ *  null – špatný kód, propadlá žádost i návnada vypadají stejně. Po AUTH_CODE_ATTEMPTS
+ *  špatných kódech žádost propadne; po AUTH_CODE_FAILS_DAY špatných kódech za den
+ *  přestanou kódy uživatele platit úplně (zbude odkaz z mailu, ten uhodnout nejde). */
+function authCheckCode(string $logDir, string $id, string $code): ?string {
     $code = (string)preg_replace('/\D/', '', $code);
     return authUpdate(authRequestsFile($logDir), function (array &$d) use ($id, $code) {
+        $now = time();
+        $d['fails'] = array_values(array_filter($d['fails'] ?? [], function ($f) use ($now) {
+            return $f['ts'] > $now - 86400;
+        }));
         $r = $d['requests'][$id] ?? null;
-        if (!$r || $r['exp'] <= time()) return null;
-        if (hash_equals($r['code'], hash_hmac('sha256', $code, $id))) {
+        if (!$r || $r['exp'] <= $now) return null;
+        $user  = $r['user'];
+        $fails = count(array_filter($d['fails'], function ($f) use ($user) { return $f['user'] === $user; }));
+        if ($user !== null && $fails < AUTH_CODE_FAILS_DAY && hash_equals($r['code'], hash_hmac('sha256', $code, $id))) {
             unset($d['requests'][$id]);
-            return ['user' => $r['user']];
+            return $user;
         }
-        $d['requests'][$id]['attempts']++;
-        $left = AUTH_CODE_ATTEMPTS - $d['requests'][$id]['attempts'];
-        if ($left <= 0) { unset($d['requests'][$id]); return null; }
-        return ['left' => $left];
+        if ($user !== null) $d['fails'][] = ['ts' => $now, 'user' => $user];
+        if (++$d['requests'][$id]['attempts'] >= AUTH_CODE_ATTEMPTS) unset($d['requests'][$id]);
+        return null;
     });
 }
 
@@ -309,8 +334,7 @@ function authCli(array $args): void {
     if ($cmd === 'login-link' && isset($args[1])) {
         $u = authFindUser($config, $args[1]);
         if (!$u) { fwrite(STDERR, "Uživatel {$args[1]} není v config.json → users.\n"); exit(1); }
-        $req = authCreateRequest($logDir, $u['user'], 'cli');
-        if (!$req) { fwrite(STDERR, "Pro tuto adresu je teď moc žádostí, zkus to za 15 minut.\n"); exit(1); }
+        $req = authCreateRequest($logDir, $u['user'], 'cli', true);
         echo authPublicUrl($config), '?login=', $req['link'], "\n";
         echo 'Platí ', intdiv(AUTH_REQUEST_TTL, 60), " minut, jednou.\n";
         return;

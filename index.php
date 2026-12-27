@@ -5,6 +5,7 @@
 
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';   // tailRows, lastRow (sdílené s CLI skripty)
+require_once __DIR__ . '/auth.php';  // přihlášení e-mailem a zařízení
 
 $secure = !empty($_SERVER['HTTPS']); // lokálně po HTTP funguje taky
 
@@ -65,95 +66,127 @@ const BOILER_FIELDS = [
 // a rostoucí čítač totalEnergy [kWh], ze kterého se počítá spotřeba za den.
 const DEVICE_FIELDS = ['evse' => EVSE_FIELDS, 'boiler' => BOILER_FIELDS];
 
-// ---------- Auth tokeny (HMAC, podepsaná "zapamatuj si mě" cookie) ----------
-const TOKEN_TTL = 90 * 86400; // platnost tokenu (90 dní)
+// ---------- Přihlášení e-mailem a zařízení (viz auth.php) ----------
+// Hesla nejsou: přihlásí odkaz nebo kód z mailu, trvale pak cookie zařízení.
+$isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+$csrfOk = $isPost && hash_equals($_SESSION['csrf'], (string)($_POST['csrf'] ?? ''));
+$authMsg = null;   // hláška na přihlašovací stránce: ['err'|'info', text]
 
-// Vyhrazený náhodný klíč z config.json; fallback na hash prvního uživatele
-// (kompatibilita, aby chybějící authSecret nikoho nevyhodil).
-function authSecret(array $config): string {
-    $s = $config['authSecret'] ?? '';
-    return $s !== '' ? $s : ($config['users'][0]['password'] ?? 'x');
+if ($isPost && !$csrfOk && (isset($_POST['auth_email']) || isset($_POST['auth_code'])
+        || isset($_POST['login_confirm']) || isset($_POST['logout']) || isset($_POST['device_revoke']))) {
+    $authMsg = ['err', 'Formulář vypršel, zkus to prosím znovu.'];
 }
-function makeAuthToken(string $user, array $config): string {
-    $exp     = time() + TOKEN_TTL;
-    $payload = $user . '|' . $exp;
-    $sig     = hash_hmac('sha256', $payload, authSecret($config));
-    return base64_encode($payload . '|' . $sig);
-}
-// Vrátí ['user','admin'] jen pro platný, neexpirovaný token EXISTUJÍCÍHO uživatele.
-// Práva (admin) se čtou z aktuálního configu, ne z tokenu.
-function verifyAuthToken(string $token, array $config): ?array {
-    $decoded = base64_decode($token, true);
-    if (!$decoded) return null;
-    $parts = explode('|', $decoded);
-    if (count($parts) !== 3) return null;
-    [$user, $exp, $sig] = $parts;
-    $expected = hash_hmac('sha256', $user . '|' . $exp, authSecret($config));
-    if (!hash_equals($expected, $sig)) return null;   // špatný podpis
-    if ((int)$exp < time()) return null;              // expirovaný token
-    foreach ($config['users'] as $u) {                // uživatel musí stále existovat
-        if (($u['user'] ?? null) === $user) {
-            return ['user' => $user, 'admin' => !empty($u['admin'])];
-        }
+
+// Odhlášení tohoto zařízení
+if ($csrfOk && isset($_POST['logout'])) {
+    if (!empty($_SESSION['device'])) {
+        authRevokeDevice($LOG_DIR, (string)$_SESSION['device'], (string)($_SESSION['user'] ?? ''), false);
     }
-    return null;
-}
-
-// ---------- Odhlášení ----------
-if (isset($_GET['logout'])) {
-    session_destroy();
-    setcookie('solax_auth', '', ['expires' => time() - 3600, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
+    endSession($secure);
     header('Location: /solax');
     exit;
 }
 
-// ---------- Přihlášení ----------
-$loginError = false;
-if (isset($_POST['login_user'], $_POST['login_pass'])) {
-    if (!hash_equals($_SESSION['csrf'], (string)($_POST['csrf'] ?? ''))) {
-        $loginError = true;
-    } else {
-        $ipHash   = hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '');
-        $failFile = sys_get_temp_dir() . '/solax_login_fails_' . $ipHash . '.json';
-        $fails    = is_file($failFile) ? (json_decode(file_get_contents($failFile), true) ?: []) : [];
-        $fails    = array_filter($fails, fn($t) => $t > time() - 900);
-        if (count($fails) >= 5) {
-            http_response_code(429);
-            echo 'Příliš mnoho pokusů. Zkuste to za 15 minut.';
-            exit;
-        }
-        $user = null;
-        foreach ($config['users'] as $u) {
-            if ($_POST['login_user'] === $u['user'] && password_verify($_POST['login_pass'], $u['password'])) {
-                $user = $u;
-                break;
+// Žádost o přihlašovací mail. Odpověď je vždy stejná, ať se nedá zjistit, kdo je uživatel.
+if ($csrfOk && isset($_POST['auth_email'])) {
+    $email = trim((string)$_POST['auth_email']);
+    $u = authFindUser($config, $email);
+    $requestId = bin2hex(random_bytes(8));   // neznámá adresa: falešná žádost, kód nikdy neprojde
+    try {
+        $req = $u ? authCreateRequest($LOG_DIR, $u['user'], (string)($_SERVER['REMOTE_ADDR'] ?? '')) : null;
+        if ($req) {
+            $requestId = $req['id'];
+            $link = authPublicUrl($config) . '?login=' . $req['link'];
+            if (!authSendLoginMail($config, $u['user'], $link, $req['code'])) {
+                $authMsg = ['err', 'E-mail se nepodařilo odeslat. Zkus to později.'];
             }
         }
-        if ($user) {
-            session_regenerate_id(true);
-            $_SESSION['csrf']          = bin2hex(random_bytes(32));
-            $_SESSION['authenticated'] = true;
-            $_SESSION['user']          = $user['user'];
-            $_SESSION['admin'] = !empty($user['admin']);
-            $token = makeAuthToken($user['user'], $config);
-            setcookie('solax_auth', $token, ['expires' => time() + TOKEN_TTL, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
+        if ($authMsg === null) {
+            $_SESSION['auth_request'] = $requestId;
+            $_SESSION['auth_email']   = substr($email, 0, 100);
             header('Location: /solax');
             exit;
         }
-        $fails[] = time();
-        file_put_contents($failFile, json_encode($fails));
-        $loginError = true;
+    } catch (RuntimeException $e) {
+        $authMsg = ['err', $e->getMessage() === 'limit-ip' ? 'Příliš mnoho žádostí. Zkus to za 15 minut.'
+            : 'Přihlášení teď nefunguje, zkus to později.'];
     }
 }
 
-// ---------- Obnova přihlášení z cookie ----------
-if (empty($_SESSION['authenticated']) && isset($_COOKIE['solax_auth'])) {
-    $authData = verifyAuthToken($_COOKIE['solax_auth'], $config);
-    if ($authData) {
-        $_SESSION['authenticated'] = true;
-        $_SESSION['user']          = $authData['user'];
-        $_SESSION['admin']         = $authData['admin'];
+// Jiný e-mail – zpět na zadání adresy
+if ($isPost && isset($_POST['auth_reset'])) {
+    unset($_SESSION['auth_request'], $_SESSION['auth_email']);
+    header('Location: /solax');
+    exit;
+}
+
+// Kód z mailu – platí jen v prohlížeči, který o mail požádal
+if ($csrfOk && isset($_POST['auth_code']) && !empty($_SESSION['auth_request'])) {
+    $res = authCheckCode($LOG_DIR, (string)$_SESSION['auth_request'], (string)$_POST['auth_code']);
+    if (isset($res['user'])) loginDevice($LOG_DIR, $config, $res['user'], $secure);
+    if ($res === null) {
+        unset($_SESSION['auth_request']);
+        $authMsg = ['err', 'Kód už neplatí. Požádej o nový e-mail.'];
+    } else {
+        $authMsg = ['err', 'Špatný kód, zbývá pokusů: ' . $res['left'] . '.'];
     }
+}
+
+// Odkaz z mailu: přihlásí až tlačítko na stránce (skener pošty ho tak nespotřebuje)
+if ($csrfOk && isset($_POST['login_confirm'])) {
+    $user = authConsumeLink($LOG_DIR, (string)$_POST['login_confirm']);
+    if ($user !== null) loginDevice($LOG_DIR, $config, $user, $secure);
+    $authMsg = ['err', 'Odkaz už neplatí nebo byl použitý. Požádej o nový e-mail.'];
+}
+if (!$isPost && isset($_GET['login'])) {
+    showLinkConfirm((string)$_GET['login'], authPeekLink($LOG_DIR, (string)$_GET['login']));
+    exit;
+}
+
+// Obnova přihlášení z cookie zařízení (nová session)
+if (empty($_SESSION['authenticated']) && isset($_COOKIE[AUTH_COOKIE])) {
+    $dev = authVerifyCookie($LOG_DIR, $config, (string)$_COOKIE[AUTH_COOKIE]);
+    if ($dev) {
+        session_regenerate_id(true);
+        $_SESSION['authenticated'] = true;
+        $_SESSION['user']          = $dev['user'];
+        $_SESSION['admin']         = $dev['admin'];
+        $_SESSION['device']        = $dev['id'];
+        $_SESSION['cookie']        = (string)$_COOKIE[AUTH_COOKIE];
+    } else {
+        setAuthCookie('', $secure, -3600);   // neplatná nebo stará cookie (i z doby hesel)
+    }
+}
+
+// Přihlášená session musí mít živé zařízení – odhlášení odjinud (i adminem) platí hned.
+// Jednou za hodinu se zapíše „naposledy použito“ a prodlouží cookie.
+if (!empty($_SESSION['authenticated'])) {
+    $dev = authDeviceAlive($LOG_DIR, (string)($_SESSION['device'] ?? ''));
+    $u   = $dev ? authFindUser($config, $dev['user']) : null;
+    if (!$u) {
+        endSession($secure);
+        session_start();
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    } else {
+        $_SESSION['admin'] = !empty($u['admin']);
+        if ($dev['lastSeen'] < time() - AUTH_TOUCH_S) {
+            authTouchDevice($LOG_DIR, (string)$_SESSION['device']);
+            if (!empty($_SESSION['cookie'])) setAuthCookie((string)$_SESSION['cookie'], $secure);
+        }
+    }
+}
+
+// Odhlášení zařízení ze stránky Zařízení (vlastní; admin i cizí)
+if ($csrfOk && isset($_POST['device_revoke']) && !empty($_SESSION['authenticated'])) {
+    $id = (string)$_POST['device_revoke'];
+    authRevokeDevice($LOG_DIR, $id, (string)$_SESSION['user'], !empty($_SESSION['admin']));
+    if ($id === ($_SESSION['device'] ?? '')) {
+        endSession($secure);
+        header('Location: /solax');
+        exit;
+    }
+    header('Location: /solax?devices');
+    exit;
 }
 
 // ---------- Router statických assetů (VEŘEJNÉ – manifest, ikony, css/js;
@@ -172,13 +205,19 @@ if (isset($_GET['evse'])) {
 
 // ---------- Brána: bez přihlášení dál nepustíme ----------
 if (empty($_SESSION['authenticated'])) {
-    showLoginForm($loginError);
+    showLoginPage($authMsg);
     exit;
 }
 
 // =====================================================================
 //  Od tohoto místa je uživatel přihlášený
 // =====================================================================
+
+// ---------- Stránka Zařízení ----------
+if (isset($_GET['devices'])) {
+    renderDevices($LOG_DIR);
+    exit;
+}
 
 // ---------- JSON API ----------
 if (isset($_GET['api'])) {
@@ -607,47 +646,6 @@ function serveAsset(string $name): void {
     readfile($path);
 }
 
-function showLoginForm(bool $error): void {
-    header('Content-Type: text/html; charset=utf-8');
-    $csrf = htmlspecialchars($_SESSION['csrf']);
-    $err  = $error ? '<div class="err">Nesprávné přihlašovací údaje</div>' : '';
-    echo <<<HTML
-<!DOCTYPE html><html lang="cs"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Solax – přihlášení</title>
-<meta name="theme-color" content="#0e1116">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Solax">
-<link rel="manifest" href="?asset=manifest.json">
-<link rel="apple-touch-icon" href="?asset=icon-180.png">
-<link rel="icon" type="image/png" href="?asset=icon-192.png">
-<style>
-  :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center;
-         font-family:system-ui,sans-serif; background:#0e1116; color:#e6edf3; }
-  form { background:#161b22; padding:2rem; border-radius:14px; width:280px;
-         box-shadow:0 10px 40px rgba(0,0,0,.5); }
-  h1 { font-size:1.1rem; margin:0 0 1rem; text-align:center; }
-  input { width:100%; box-sizing:border-box; margin:.4rem 0; padding:.7rem;
-          border:1px solid #30363d; border-radius:8px; background:#0e1116; color:#e6edf3; }
-  button { width:100%; margin-top:.6rem; padding:.7rem; border:0; border-radius:8px;
-           background:#f5b301; color:#1a1a1a; font-weight:600; cursor:pointer; }
-  .err { color:#ff6b6b; font-size:.85rem; text-align:center; margin-bottom:.5rem; }
-</style></head><body>
-<form method="post">
-  <h1>☀️ Solax FVE</h1>
-  $err
-  <input type="hidden" name="csrf" value="$csrf">
-  <input type="text" name="login_user" placeholder="Uživatel" autocomplete="username" required autofocus>
-  <input type="password" name="login_pass" placeholder="Heslo" autocomplete="current-password" required>
-  <button type="submit">Přihlásit</button>
-</form>
-</body></html>
-HTML;
-}
-
 // Načte meze pro ukazatele (bary) ze solax.conf vedle index.php.
 function readConf(): array {
     $limits = ['peak1' => 5000, 'peak2' => 5000, 'maxPower' => 10000, 'maxLoad' => 16000, 'batteryMinSoC' => 15,
@@ -666,6 +664,7 @@ function readConf(): array {
 
 function renderDashboard(): void {
     $user   = htmlspecialchars($_SESSION['user'] ?? '');
+    $csrf   = htmlspecialchars($_SESSION['csrf']);
     $limits = json_encode(readConf());
     echo <<<HTML
 <!DOCTYPE html><html lang="cs"><head>
@@ -687,7 +686,8 @@ function renderDashboard(): void {
   <div class="head-right">
     <span id="status" class="status">–</span>
     <span class="user">$user</span>
-    <a href="?logout" class="logout">Odhlásit</a>
+    <a href="?devices" class="logout">Zařízení</a>
+    <form method="post" class="logout-form"><input type="hidden" name="csrf" value="$csrf"><button type="submit" name="logout" value="1" class="logout">Odhlásit</button></form>
   </div>
 </header>
 
@@ -718,6 +718,187 @@ function renderDashboard(): void {
 <script>window.LIMITS = $limits;</script>
 <script src="?asset=uplot.js"></script>
 <script src="?asset=app.js"></script>
+</body></html>
+HTML;
+}
+
+// =====================================================================
+//  Přihlášení – pomocné funkce a stránky
+// =====================================================================
+
+/** Nastaví (prázdná hodnota = smaže) cookie zařízení. */
+function setAuthCookie(string $value, bool $secure, int $ttl = AUTH_COOKIE_TTL): void {
+    setcookie(AUTH_COOKIE, $value, ['expires' => time() + $ttl, 'path' => '/', 'secure' => $secure,
+        'httponly' => true, 'samesite' => 'Lax']);
+}
+
+/** Ukončí session a smaže cookie zařízení (záznam zařízení řeší volající). */
+function endSession(bool $secure): void {
+    $_SESSION = [];
+    session_destroy();
+    setAuthCookie('', $secure, -3600);
+}
+
+/** Přihlásí toto zařízení za uživatele $user a přesměruje na dashboard. */
+function loginDevice(string $logDir, array $config, string $user, bool $secure): void {
+    $u = authFindUser($config, $user);
+    if (!$u) { header('Location: /solax'); exit; }
+    if (!empty($_SESSION['device'])) {   // přihlášení přes jiné – staré zařízení nahradí
+        authRevokeDevice($logDir, (string)$_SESSION['device'], (string)($_SESSION['user'] ?? ''), false);
+    }
+    $dev = authCreateDevice($logDir, $u['user'], (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    session_regenerate_id(true);
+    $_SESSION = [
+        'csrf'          => bin2hex(random_bytes(32)),
+        'authenticated' => true,
+        'user'          => $u['user'],
+        'admin'         => !empty($u['admin']),
+        'device'        => $dev['id'],
+        'cookie'        => $dev['cookie'],
+    ];
+    setAuthCookie($dev['cookie'], $secure);
+    header('Location: /solax');
+    exit;
+}
+
+/** Kostra přihlašovacích stránek (bez dashboardových stylů – musí jít i bez přihlášení). */
+function authPage(string $title, string $inner, int $status = 200): void {
+    http_response_code($status);
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    $title = htmlspecialchars($title);
+    echo <<<HTML
+<!DOCTYPE html><html lang="cs"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<meta name="theme-color" content="#0e1116">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Solax">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="?asset=manifest.json">
+<link rel="apple-touch-icon" href="?asset=icon-180.png">
+<link rel="icon" type="image/png" href="?asset=icon-192.png">
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center;
+         font-family:system-ui,sans-serif; background:#0e1116; color:#e6edf3; }
+  .card { background:#161b22; padding:2rem; border-radius:14px; width:300px;
+          box-shadow:0 10px 40px rgba(0,0,0,.5); }
+  h1 { font-size:1.1rem; margin:0 0 1rem; text-align:center; }
+  p { font-size:.9rem; color:#8b949e; line-height:1.4; margin:.4rem 0 .8rem; }
+  p b { color:#e6edf3; font-weight:600; word-break:break-all; }
+  input { width:100%; box-sizing:border-box; margin:.4rem 0; padding:.7rem;
+          border:1px solid #30363d; border-radius:8px; background:#0e1116; color:#e6edf3; font-size:1rem; }
+  input.code { text-align:center; letter-spacing:.3em; font-size:1.4rem; font-variant-numeric:tabular-nums; }
+  button { width:100%; margin-top:.6rem; padding:.7rem; border:0; border-radius:8px;
+           background:#f5b301; color:#1a1a1a; font-weight:600; cursor:pointer; font-size:.95rem; }
+  button.link { background:none; color:#8b949e; font-weight:400; padding:.4rem; text-decoration:underline; }
+  .err { color:#ff6b6b; font-size:.85rem; text-align:center; margin-bottom:.5rem; }
+  .info { color:#3fb950; font-size:.85rem; text-align:center; margin-bottom:.5rem; }
+</style></head><body>
+<div class="card">
+  <h1>☀️ Solax FVE</h1>
+  $inner
+</div>
+</body></html>
+HTML;
+}
+
+function authMsgHtml(?array $msg): string {
+    return $msg ? '<div class="' . $msg[0] . '">' . htmlspecialchars($msg[1]) . '</div>' : '';
+}
+
+/** Přihlašovací stránka: zadání e-mailu, po odeslání zadání kódu. */
+function showLoginPage(?array $msg): void {
+    $csrf = htmlspecialchars($_SESSION['csrf']);
+    $m    = authMsgHtml($msg);
+    if (!empty($_SESSION['auth_request'])) {
+        $email = htmlspecialchars((string)($_SESSION['auth_email'] ?? ''));
+        authPage('Solax – přihlášení', <<<HTML
+  $m
+  <p>Pokud je <b>$email</b> mezi uživateli, je na cestě e-mail s odkazem a kódem.
+     Klikni na odkaz, nebo sem opiš kód.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="$csrf">
+    <input class="code" type="text" name="auth_code" inputmode="numeric" autocomplete="one-time-code"
+           pattern="[0-9 ]*" maxlength="7" placeholder="000 000" required autofocus>
+    <button type="submit">Přihlásit</button>
+  </form>
+  <form method="post">
+    <button class="link" type="submit" name="auth_reset" value="1">Zadat jiný e-mail</button>
+  </form>
+HTML);
+        return;
+    }
+    authPage('Solax – přihlášení', <<<HTML
+  $m
+  <form method="post">
+    <input type="hidden" name="csrf" value="$csrf">
+    <input type="email" name="auth_email" placeholder="E-mail" autocomplete="email" required autofocus>
+    <button type="submit">Poslat přihlašovací e-mail</button>
+  </form>
+HTML);
+}
+
+/** Stránka z odkazu v mailu: přihlásí až tlačítko. */
+function showLinkConfirm(string $token, ?string $user): void {
+    if ($user === null) {
+        authPage('Solax – přihlášení', '<div class="err">Odkaz už neplatí nebo byl použitý.</div>'
+            . '<p>Odkaz platí ' . intdiv(AUTH_REQUEST_TTL, 60) . ' minut a jen jednou.</p>'
+            . '<form method="get" action="/solax"><button type="submit">Požádat o nový e-mail</button></form>', 410);
+        return;
+    }
+    $csrf  = htmlspecialchars($_SESSION['csrf']);
+    $token = htmlspecialchars($token);
+    $user  = htmlspecialchars($user);
+    authPage('Solax – přihlášení', <<<HTML
+  <p>Přihlásit toto zařízení jako <b>$user</b>?</p>
+  <form method="post" action="/solax">
+    <input type="hidden" name="csrf" value="$csrf">
+    <input type="hidden" name="login_confirm" value="$token">
+    <button type="submit">Přihlásit toto zařízení</button>
+  </form>
+HTML);
+}
+
+/** Stránka Zařízení: seznam přihlášených zařízení s odhlášením (admin vidí všechny). */
+function renderDevices(string $logDir): void {
+    $admin = !empty($_SESSION['admin']);
+    $me    = (string)($_SESSION['device'] ?? '');
+    $csrf  = htmlspecialchars($_SESSION['csrf']);
+    $rows  = '';
+    foreach (authListDevices($logDir, (string)$_SESSION['user'], $admin) as $d) {
+        $label = htmlspecialchars($d['label']) . ($d['id'] === $me ? ' <span class="me">toto zařízení</span>' : '');
+        $who   = $admin ? '<div class="who">' . htmlspecialchars($d['user']) . '</div>' : '';
+        $rows .= '<li><div class="dev"><div class="lbl">' . $label . '</div>' . $who
+            . '<div class="when">přihlášeno ' . date('j. n. Y', $d['created'])
+            . ' · naposledy ' . date('j. n. Y H:i', $d['lastSeen']) . '</div></div>'
+            . '<form method="post"><input type="hidden" name="csrf" value="' . $csrf . '">'
+            . '<button name="device_revoke" value="' . htmlspecialchars($d['id']) . '">Odhlásit</button></form></li>';
+    }
+    if ($rows === '') $rows = '<li class="empty">Žádná přihlášená zařízení.</li>';
+    $title = $admin ? 'Přihlášená zařízení (všichni uživatelé)' : 'Moje přihlášená zařízení';
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo <<<HTML
+<!DOCTYPE html><html lang="cs"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solax – zařízení</title>
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" type="image/png" href="?asset=icon-192.png">
+<link rel="stylesheet" href="?asset=style.css">
+</head><body>
+<header>
+  <h1><a href="/solax" class="back">☀️ Solax FVE</a></h1>
+  <div class="head-right"><a href="/solax" class="logout">← Zpět na přehled</a></div>
+</header>
+<main class="devices">
+  <h2>$title</h2>
+  <ul class="devlist">$rows</ul>
+  <p class="devnote">Nové zařízení se přihlásí e-mailem. Odhlášené zařízení se musí přihlásit znovu.</p>
+</main>
 </body></html>
 HTML;
 }

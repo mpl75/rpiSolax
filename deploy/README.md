@@ -58,11 +58,19 @@ cd /var/www/html/rpiSolax
 sudo -u www-data cp solax.conf.sample solax.conf
 sudo nano solax.conf                             # url=..., sn=..., log=1
 
-# config.json: přihlašování do webu
+# config.json: přihlašování do webu (bez hesel – odkaz/kód e-mailem)
 sudo -u www-data cp config.sample.json config.json
-php -r 'echo password_hash("TVOJE_HESLO", PASSWORD_DEFAULT), "\n";'   # bcrypt hash
-sudo nano config.json                            # vlož hash + náhodný authSecret
+sudo nano config.json                            # users = e-maily, auth.publicUrl/mailFrom, náhodný authSecret
 ```
+
+Přihlašovací maily odcházejí přes `/usr/bin/msmtp` (`/etc/msmtprc`, čitelný pro
+www-data). Kdyby mail nešel, vypíše odkaz přímo Pi:
+```bash
+cd /var/www/html/rpiSolax
+sudo -u www-data php auth.php login-link <e-mail>   # přihlašovací odkaz (15 min, jednou)
+sudo -u www-data php auth.php devices               # přihlášená zařízení
+```
+Zařízení a žádosti o přihlášení jsou v `logs/auth/` (sync je nepřepisuje).
 
 > Pozn.: reálné `config.json` a `solax.conf` jsou gitignored. Když je jednou
 > vytvoříš (tady i lokálně), `./sync-rpi.sh` je pak udržuje sladěné.

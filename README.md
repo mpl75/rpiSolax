@@ -18,6 +18,7 @@ Reads real-time data straight from the inverter's local API
 | `lib.php` | Shared helpers (tail-reading CSV, `solax.conf` parser) for the PHP entry points. |
 | `solax-aggregate.sh` | Daily job: condenses raw ~5 s logs older than a day into ~10-min records and gzips the rest. |
 | `index.php` + `assets/` | Web dashboard: current values + history charts (uPlot), login-protected. |
+| `auth.php` | Passwordless login: e-mailed one-time link + 6-digit code (sent via msmtp), every logged-in device kept in `logs/auth/devices.json` and revocable on the "Zařízení" page (admin sees all users). CLI: `login-link <e-mail>` prints a login link if mail is down, `devices` lists devices. |
 | `systemd/` | Units to run the logger and the daily aggregation on the Pi. |
 | `deploy/` | Raspberry Pi / Apache setup guide + vhost snippet. |
 | `sync-rpi.sh` | One-way mirror of this folder to the Pi (deploy). |
@@ -31,7 +32,7 @@ from the samples:
 
 ```bash
 cp solax.conf.sample solax.conf          # inverter IP, serial, string peaks, log on/off
-cp config.sample.json config.json        # web dashboard users (bcrypt) + authSecret
+cp config.sample.json config.json        # web dashboard users (e-mails) + auth (publicUrl, mailFrom) + authSecret
 ```
 
 Edit `solax.conf`:

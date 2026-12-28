@@ -131,8 +131,13 @@ if (!$isPost && isset($_GET['login'])) {
 }
 
 // Obnova přihlášení z cookie zařízení (nová session)
+// Nečitelné úložiště je dočasná chyba: cookie se nemaže, nikoho neodhlašujeme.
 if (empty($_SESSION['authenticated']) && isset($_COOKIE[AUTH_COOKIE])) {
-    $dev = authVerifyCookie($LOG_DIR, $config, (string)$_COOKIE[AUTH_COOKIE]);
+    try {
+        $dev = authVerifyCookie($LOG_DIR, $config, (string)$_COOKIE[AUTH_COOKIE]);
+    } catch (RuntimeException $e) {
+        authUnavailable($e);
+    }
     if ($dev) {
         session_regenerate_id(true);
         $_SESSION['authenticated'] = true;
@@ -148,8 +153,12 @@ if (empty($_SESSION['authenticated']) && isset($_COOKIE[AUTH_COOKIE])) {
 // Přihlášená session musí mít živé zařízení – odhlášení odjinud (i adminem) platí hned.
 // Jednou za hodinu se zapíše „naposledy použito“ a prodlouží cookie.
 if (!empty($_SESSION['authenticated'])) {
-    $dev = authDeviceAlive($LOG_DIR, (string)($_SESSION['device'] ?? ''));
-    $u   = $dev ? authFindUser($config, $dev['user']) : null;
+    try {
+        $dev = authDeviceAlive($LOG_DIR, (string)($_SESSION['device'] ?? ''));
+    } catch (RuntimeException $e) {
+        authUnavailable($e);   // nejde ověřit: 503, ale session i cookie zůstávají
+    }
+    $u = $dev ? authFindUser($config, $dev['user']) : null;
     if (!$u) {
         endSession($secure);
         session_start();
@@ -157,8 +166,12 @@ if (!empty($_SESSION['authenticated'])) {
     } else {
         $_SESSION['admin'] = !empty($u['admin']);
         if ($dev['lastSeen'] < time() - AUTH_TOUCH_S) {
-            authTouchDevice($LOG_DIR, (string)$_SESSION['device']);
-            if (!empty($_SESSION['cookie'])) setAuthCookie((string)$_SESSION['cookie'], $secure);
+            try {
+                authTouchDevice($LOG_DIR, (string)$_SESSION['device']);
+                if (!empty($_SESSION['cookie'])) setAuthCookie((string)$_SESSION['cookie'], $secure);
+            } catch (RuntimeException $e) {
+                error_log('rpiSolax auth: ' . $e->getMessage());
+            }
         }
     }
 }
@@ -720,6 +733,20 @@ function setAuthCookie(string $value, bool $secure, int $ttl = AUTH_COOKIE_TTL):
 }
 
 /** Ukončí session a smaže cookie zařízení (záznam zařízení řeší volající). */
+/** Úložiště přihlášení teď nejde přečíst: dočasná chyba, cookie zůstává. */
+function authUnavailable(RuntimeException $e): void {
+    error_log('rpiSolax auth: ' . $e->getMessage());
+    http_response_code(503);
+    header('Retry-After: 30');
+    if (isset($_GET['api'])) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'auth-unavailable']);
+    } else {
+        authPage('Dočasná chyba', '<p>Přihlášení je chvíli nedostupné. Zkus stránku za chvíli obnovit.</p>', 503);
+    }
+    exit;
+}
+
 function endSession(bool $secure): void {
     $_SESSION = [];
     session_destroy();

@@ -47,37 +47,47 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
 //  Úložiště (JSON pod zámkem)
 // ---------------------------------------------------------------------
 
-/** Načte JSON, předá ho $fn ke změně a zapíše zpět – celé pod výhradním zámkem.
- *  Vrací, co vrátí $fn. */
+/** Načte JSON, předá ho $fn ke změně a zapíše zpět – pod výhradním zámkem v souboru
+ *  .lock. Zápis je atomický (dočasný soubor + rename), takže čtenář nikdy neuvidí
+ *  rozepsaný nebo prázdný soubor. Nečitelné úložiště ani selhání json_encode
+ *  soubor nepřepíšou (výjimka). Vrací, co vrátí $fn. */
 function authUpdate(string $file, callable $fn) {
-    if (!is_dir(dirname($file))) @mkdir(dirname($file), 0770, true);
-    $fh = @fopen($file, 'c+');
-    if (!$fh) throw new RuntimeException("nelze otevřít $file");
+    $dir = dirname($file);
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    $old  = umask(0077);
+    $lock = @fopen("$file.lock", 'c');
+    umask($old);
+    if (!$lock) throw new RuntimeException("nelze otevřít $file.lock");
     try {
-        flock($fh, LOCK_EX);
-        $data = json_decode((string)stream_get_contents($fh), true);
-        if (!is_array($data)) $data = [];
+        flock($lock, LOCK_EX);
+        $data   = authRead($file);
         $result = $fn($data);
-        ftruncate($fh, 0);
-        rewind($fh);
-        fwrite($fh, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-        fflush($fh);
+        $json   = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) throw new RuntimeException("nelze zakódovat $file: " . json_last_error_msg());
+        $tmp = "$file.tmp" . bin2hex(random_bytes(4));
+        $old = umask(0077);
+        $ok  = @file_put_contents($tmp, $json . "\n") !== false;
+        umask($old);
+        if (!$ok || !@rename($tmp, $file)) {
+            @unlink($tmp);
+            throw new RuntimeException("nelze zapsat $file");
+        }
         return $result;
     } finally {
-        flock($fh, LOCK_UN);
-        fclose($fh);
+        flock($lock, LOCK_UN);
+        fclose($lock);
     }
 }
 
-/** Jen čtení JSON (sdílený zámek); chybějící soubor = prázdné pole. */
+/** Jen čtení JSON. Chybějící soubor = prázdné pole; nečitelný nebo poškozený soubor
+ *  = výjimka (dočasná chyba – volající nesmí kvůli ní nikoho odhlásit). */
 function authRead(string $file): array {
-    $fh = @fopen($file, 'r');
-    if (!$fh) return [];
-    flock($fh, LOCK_SH);
-    $data = json_decode((string)stream_get_contents($fh), true);
-    flock($fh, LOCK_UN);
-    fclose($fh);
-    return is_array($data) ? $data : [];
+    if (!file_exists($file)) return [];
+    $raw = @file_get_contents($file);
+    if ($raw === false) throw new RuntimeException("nelze číst $file");
+    $data = json_decode($raw, true);
+    if (!is_array($data)) throw new RuntimeException("poškozený $file");
+    return $data;
 }
 
 function authRequestsFile(string $logDir): string { return "$logDir/auth/requests.json"; }
@@ -289,7 +299,8 @@ function authDeviceLabel(string $ua): string {
 /** Pošle přihlašovací mail přes msmtp. Vrací true, když ho SMTP server přijal. */
 function authSendLoginMail(array $config, string $to, string $link, string $code): bool {
     $from = (string)($config['auth']['mailFrom'] ?? '');
-    if ($from === '' || !is_executable(AUTH_MSMTP) || preg_match('/[\r\n]/', $to)) return false;
+    // is_executable() tu nejde – open_basedir poolu /usr/bin nepouští; selhání pozná proc_open
+    if ($from === '' || preg_match('/[\r\n]/', $to)) return false;
     $min  = intdiv(AUTH_REQUEST_TTL, 60);
     $body = "Přihlášení do Solax FVE\n\n"
           . "Přihlásit zařízení, na kterém mail čteš:\n$link\n"
@@ -305,12 +316,13 @@ function authSendLoginMail(array $config, string $to, string $link, string $code
           . "Content-Type: text/plain; charset=UTF-8\n"
           . "Content-Transfer-Encoding: 8bit\n\n"
           . $body;
-    $proc = proc_open([AUTH_MSMTP, '-t'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    // logfile z /etc/msmtprc (~/.msmtp.log) by uživatel bez domova nezapsal → log do syslogu
+    $proc = proc_open([AUTH_MSMTP, '--logfile=', '--syslog=on', '-t'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) return false;
     fwrite($pipes[0], $mail);
     fclose($pipes[0]);
     stream_get_contents($pipes[1]);
-    $err = (string)stream_get_contents($pipes[2]);   // msmtp hlásí i nepodstatné „cannot log to…“
+    $err = (string)stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
     $exit = proc_close($proc);

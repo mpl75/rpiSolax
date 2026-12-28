@@ -13,7 +13,7 @@
 # lokál je jejich zdrojem pravdy, aby se úpravy vždy dostaly i na server.
 #
 # NEPŘENÁší se / NEMAže se na serveru:
-#   logs/            živá data (CSV zapisuje logger jako www-data)
+#   logs/            živá data (CSV zapisují služby jako uživatel solax)
 #   .git/ .claude/   metadata repa / editor
 #   .DS_Store .nova  smetí macOS/editoru
 #   sync-rpi.sh      tenhle skript (na Pi nemá co dělat)
@@ -35,13 +35,20 @@ if [ "${1:-}" = "-n" ] || [ "${1:-}" = "--dry-run" ]; then
   echo "=== DRY RUN — nic se nezmění ==="
 fi
 
-# Tajné soubory drž jen pro vlastníka+skupinu (Apache = www-data je čte).
-# rsync -a přenese práva 1:1, takže na Pi budou taky 640.
+# Tajné soubory drž jen pro vlastníka+skupinu (lokálně; na Pi je srovná FIX).
 chmod 640 "$SCRIPT_DIR/config.json" "$SCRIPT_DIR/solax.conf" 2>/dev/null || true
 
-# Vzdálený rsync běží jako www-data => zapsané soubory rovnou patří www-data
-# (žádný následný chown není potřeba). Lokální rsync na macOS je openrsync
-# (protokol 29), proto se nepoužívá --chown.
+# Kód na Pi patří rootovi, aplikace ho jen čte: web běží v PHP-FPM poolu „solax“
+# a služby jako systémový uživatel solax. Chyba v kterékoli jiné aplikaci na Pi
+# (jiný uživatel) se ke kódu ani datům Solaxu nedostane a chyba v Solaxu kód
+# nepřepíše. Vzdálený rsync běží jako root a hned po něm se práva srovnají (FIX):
+#   kód (vše mimo logs/)  root:solax, adresáře 750, soubory 640 (skripty 750);
+#                         kořen 751 – Apache (www-data) jím jen projde k index.php,
+#                         který spouští FPM pool solax; nic nečte sám
+#   config.json, solax.conf  taky 640 – tajné, čte je jen solax přes skupinu;
+#   logs/                 solax:solax, bez práv pro ostatní – sem jediné zapisují
+#                         služby i web (CSV, stavy, logs/auth).
+# Lokální rsync na macOS je openrsync (protokol 29), proto ne --chown.
 rsync -avh --delete $DRY \
   --exclude='.git/' \
   --exclude='.claude/' \
@@ -54,8 +61,20 @@ rsync -avh --delete $DRY \
   --exclude='/pull-from-rpi.sh' \
   --exclude='/launchd/' \
   --exclude='/logs-from-pi/' \
-  --rsync-path='sudo -u www-data rsync' \
+  --rsync-path='sudo rsync' \
   "$SCRIPT_DIR/" "$REMOTE"
+
+# Srovnání vlastníka a práv; logs/ patří solax a ostatní do něj nevidí
+FIX='cd /var/www/html/rpiSolax &&
+  find . -path ./logs -prune -o \( ! -user root -o ! -group solax \) -print0 | xargs -0r chown root:solax &&
+  find . -path ./logs -prune -o -exec chmod u+rw,g=rX,o= {} + &&
+  chmod 751 . &&
+  chown solax:solax logs && chmod -R o= logs'
+if [ -z "$DRY" ]; then
+  ssh "$HOST" "sudo sh -c \"$FIX\""
+else
+  echo "(dry-run: práva se nesrovnávají)"
+fi
 
 echo
 echo "Hotovo. (Pozn.: služby se nerestartovaly – při změně solax.sh / systemd uniti restartuj ručně.)"

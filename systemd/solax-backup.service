@@ -4,6 +4,14 @@ RequiresMountsFor=/mnt/md1
 
 [Service]
 Type=oneshot
-User=www-data
+User=solax
+Group=solax
+UMask=0027
+# Sandbox: zapisovat smí jen do logů a do zálohy na md1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/www/html/rpiSolax/logs /mnt/md1/rpiSolax-backup
 WorkingDirectory=/var/www/html/rpiSolax
 ExecStart=/var/www/html/rpiSolax/backup-to-md1.sh

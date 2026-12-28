@@ -5,7 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=www-data
+User=solax
+Group=solax
+UMask=0027
+# Sandbox: zapisovat smí jen do logů
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/www/html/rpiSolax/logs
 WorkingDirectory=/var/www/html/rpiSolax
 ExecStart=/usr/bin/php /var/www/html/rpiSolax/alerts.php
 # ntfy téma se čte z config.json (notify.ntfy), stav kontrol v logs/alerts-state.json

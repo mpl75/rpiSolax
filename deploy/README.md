@@ -1,7 +1,18 @@
 # Nasazení rpiSolax na Raspberry
 
-Vše leží v jednom adresáři `/var/www/html/rpiSolax` (vlastník `www-data`,
-stejně jako galerie). Logger i agregace běží jako `www-data`.
+Vše leží v jednom adresáři `/var/www/html/rpiSolax`. Aplikace má na Pi vlastního
+systémového uživatele `solax` (bez přihlášení a domova): web běží v PHP-FPM poolu
+`solax` (`/run/php/solax.sock`, Apache ho volá přes `proxy_fcgi`), služby
+v systemd jako `User=solax` se sandboxem (zapisovat smí jen do `logs/`, záloha
+i na `/mnt/md1/rpiSolax-backup`). Ostatní aplikace na Pi mají své uživatele a ke
+Solaxu se nedostanou.
+
+- kód: `root:solax`, adresáře 750, soubory 640, skripty 750, kořen 751 (Apache
+  jím jen projde k `index.php`) – aplikace ho jen čte;
+- `config.json`, `solax.conf`: `root:solax` 640;
+- `logs/`: `solax:solax`, ostatní do něj nevidí – jediné místo, kam se zapisuje.
+
+`sync-rpi.sh` práva po každém nasazení srovná.
 
 ## Struktura (plochá – repo je 1:1 se serverem)
 
@@ -45,9 +56,11 @@ udělá z Pi přesnou kopii lokálu (kromě `logs/`, viz `sync-rpi.sh`):
 rsync -a --rsync-path="sudo rsync" \
   --exclude='.git/' --exclude='logs/' --exclude='*.csv*' \
   ./ michal@raspberrypi.local:/var/www/html/rpiSolax/
-sudo chown -R www-data:www-data /var/www/html/rpiSolax
-sudo chmod +x /var/www/html/rpiSolax/solax.sh /var/www/html/rpiSolax/solax-aggregate.sh
-sudo -u www-data mkdir -p /var/www/html/rpiSolax/logs
+sudo chown -R root:solax /var/www/html/rpiSolax
+sudo chmod -R u+rw,g=rX,o= /var/www/html/rpiSolax
+sudo chmod 750 /var/www/html/rpiSolax/*.sh
+sudo chmod 751 /var/www/html/rpiSolax
+sudo install -d -o solax -g solax -m 750 /var/www/html/rpiSolax/logs
 ```
 
 ## 2. Konfigurace (z *.sample vzorů)
@@ -55,20 +68,20 @@ sudo -u www-data mkdir -p /var/www/html/rpiSolax/logs
 ```bash
 cd /var/www/html/rpiSolax
 # solax.conf: reálné url/sn, na Pi zapni logování (log=1)
-sudo -u www-data cp solax.conf.sample solax.conf
+sudo cp solax.conf.sample solax.conf && sudo chmod 640 solax.conf
 sudo nano solax.conf                             # url=..., sn=..., log=1
 
 # config.json: přihlašování do webu (bez hesel – odkaz/kód e-mailem)
-sudo -u www-data cp config.sample.json config.json
+sudo cp config.sample.json config.json && sudo chmod 640 config.json
 sudo nano config.json                            # users = e-maily, auth.publicUrl/mailFrom, náhodný authSecret
 ```
 
 Přihlašovací maily odcházejí přes `/usr/bin/msmtp` (`/etc/msmtprc`, čitelný pro
-www-data). Kdyby mail nešel, vypíše odkaz přímo Pi:
+skupinu `msmtp-users`, do které patří `solax`). Kdyby mail nešel, vypíše odkaz přímo Pi:
 ```bash
 cd /var/www/html/rpiSolax
-sudo -u www-data php auth.php login-link <e-mail>   # přihlašovací odkaz (15 min, jednou)
-sudo -u www-data php auth.php devices               # přihlášená zařízení
+sudo -u solax php auth.php login-link <e-mail>   # přihlašovací odkaz (15 min, jednou)
+sudo -u solax php auth.php devices               # přihlášená zařízení
 ```
 Zařízení a žádosti o přihlášení jsou v `logs/auth/` (sync je nepřepisuje).
 
@@ -136,8 +149,8 @@ sudo cp /var/www/html/rpiSolax/systemd/solax-alerts.{service,timer} /etc/systemd
 sudo systemctl daemon-reload
 sudo systemctl enable --now solax-alerts.timer
 cd /var/www/html/rpiSolax
-sudo -u www-data php alerts.php --dry    # stav kontrol, nic nepošle
-sudo -u www-data php alerts.php --test   # zkušební zpráva do appky
+sudo -u solax php alerts.php --dry    # stav kontrol, nic nepošle
+sudo -u solax php alerts.php --test   # zkušební zpráva do appky
 ```
 
 ## 4. Apache

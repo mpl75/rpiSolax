@@ -3,6 +3,14 @@ Description=Solax FVE - agregace logů (5s -> 10min)
 
 [Service]
 Type=oneshot
-User=www-data
+User=solax
+Group=solax
+UMask=0027
+# Sandbox: zapisovat smí jen do logů
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/www/html/rpiSolax/logs
 WorkingDirectory=/var/www/html/rpiSolax
 ExecStart=/var/www/html/rpiSolax/solax-aggregate.sh

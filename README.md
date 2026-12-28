@@ -107,17 +107,17 @@ exits with code 2 and logs `FAIL`; the next run catches up. To remove:
 Pi's own RAID5 array (override with `backupdir=` in `solax.conf`). Like the Mac
 pull it never deletes anything and only drops `raw/D.csv` once `raw/D.csv.gz`
 exists. The folder is deliberately outside the `Data` Samba share and owned by
-`www-data` (mode 750) — it belongs to the app; read it over ssh. Protects
+`solax` (mode 750) — it belongs to the app; read it over ssh. Protects
 against SD card failure; the Mac pull stays as the off-device copy.
 
 The target folder is never created by the script: if the array is not mounted,
 the run fails instead of filling the SD card. One-time setup:
 
 ```bash
-sudo install -d -o www-data -g www-data -m 750 /mnt/md1/rpiSolax-backup
+sudo install -d -o solax -g solax -m 750 /mnt/md1/rpiSolax-backup
 sudo cp systemd/solax-backup.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo -u www-data ./backup-to-md1.sh -n      # dry run
+sudo -u solax ./backup-to-md1.sh -n      # dry run
 sudo systemctl enable --now solax-backup.timer
 ```
 

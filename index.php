@@ -260,7 +260,7 @@ function firstRow(string $file): ?array {
 function rowToObj(array $fields, array $row): array {
     $obj = [];
     foreach ($fields as $i => $name) {
-        $obj[$name] = isset($row[$i]) ? $row[$i] + 0 : null;
+        $obj[$name] = isset($row[$i]) ? csvNumber($row[$i]) : null;
     }
     $obj['age'] = time() - (int)$obj['timestamp'];
     return $obj;
@@ -463,7 +463,7 @@ function handleApi(array $q, string $logDir): array {
                 if ($step && $lastTs !== null && $ts - $lastTs < $step) continue;
                 $lastTs = $ts;
                 foreach (array_keys(FIELDS) as $i) {
-                    $cols[$i][] = isset($r[$i]) ? $r[$i] + 0 : null;
+                    $cols[$i][] = isset($r[$i]) ? csvNumber($r[$i]) : null;
                 }
             }
         }
@@ -513,7 +513,7 @@ function handleApi(array $q, string $logDir): array {
             $last = dayLastRow($logDir, $dd);
             $ts[] = strtotime($dd);
             foreach ($counters as $c) {
-                $days[$c][] = $last !== null && isset($last[$fi[$c]]) ? $last[$fi[$c]] + 0 : null;
+                $days[$c][] = $last !== null && isset($last[$fi[$c]]) ? csvNumber($last[$fi[$c]]) : null;
             }
             foreach (array_keys($dev) as $k) {
                 $dev[$k][] = deviceDayEnergy($logDir, $k, $dd);   // čte jen první a poslední řádek

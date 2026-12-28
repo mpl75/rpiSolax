@@ -4,6 +4,11 @@
 
 declare(strict_types=1);
 
+/** Buňka CSV jako číslo; prázdná nebo nečíselná = null (v grafu mezera, ne nula). */
+function csvNumber($value) {
+    return is_numeric($value) ? $value + 0 : null;
+}
+
 /** Přečte ze syrového CSV jen řádky s timestampem >= $fromTs (chronologicky).
  *  Čte soubor od konce po blocích, takže cena nezávisí na velikosti celého
  *  dne – toho využívá živý graf a dlaždice, které se dotazují v smyčce. */

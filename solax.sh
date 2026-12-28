@@ -78,7 +78,12 @@ while true; do
   read pv1Power pv2Power totalProduction totalProductionInclBatt feedInPower totalGridIn totalGridOut load batteryPower totalChargedIn totalChargedOut batterySoC batteryCap batteryTemp inverterTemp inverterPower inverterMode batteryMode <<< "$data"
 
   totalConsumption=$(echo "$totalGridIn + $totalProductionInclBatt - $totalGridOut" | bc)
-  selfSufficiencyRate=$(echo "($totalProductionInclBatt - $totalGridOut) * 100 / $totalConsumption" | bc)
+  # Po půlnoci se denní čítače vynulují -> spotřeba 0 a dělení nulou by dalo prázdnou hodnotu
+  if [ "$(echo "$totalConsumption > 0" | bc)" = 1 ]; then
+    selfSufficiencyRate=$(echo "($totalProductionInclBatt - $totalGridOut) * 100 / $totalConsumption" | bc)
+  else
+    selfSufficiencyRate=0
+  fi
 
   totalPower=$((pv1Power + pv2Power))
   totalPeak=$((peak1 + peak2))

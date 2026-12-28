@@ -74,5 +74,8 @@ ssh "$HOST" "cd ~/$STAGE && find . -type d -exec chmod 0750 {} + && find . -type
      --exclude='/logs/' --chown=root:solax ~/$STAGE/ '$REMOTE_DIR/' \
   && { [ -n '$DRY' ] || sudo sh -c 'chown solax:solax $REMOTE_DIR/logs && chmod 0750 $REMOTE_DIR/logs'; }"
 
+# Tajné configy ve stagingu nenechávat (příští sync je nahraje znovu)
+ssh "$HOST" "rm -f ~/$STAGE/config.json ~/$STAGE/solax.conf"
+
 echo
 echo "Hotovo. (Pozn.: služby se nerestartovaly – při změně solax.sh / systemd uniti restartuj ručně.)"

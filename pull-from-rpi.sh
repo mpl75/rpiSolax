@@ -46,9 +46,8 @@ if ! ssh $SSH_OPTS "$HOST" true 2>/dev/null; then
 fi
 
 # logs/ na Pi patří uživateli solax a ostatní do něj nevidí -> číst jako solax.
-# logs/auth (otisky přihlášených zařízení, žádosti) zůstává jen na Pi.
 out=$(rsync -a --itemize-changes $DRY -e "ssh $SSH_OPTS" \
-  --rsync-path='sudo -u solax rsync' --exclude='/auth/' \
+  --rsync-path='sudo -u solax rsync' \
   "$HOST:$REMOTE_DIR" "$DEST/" 2>&1)
 rc=$?
 files=$(printf '%s\n' "$out" | grep -c '^>f')

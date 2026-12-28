@@ -71,19 +71,18 @@ cd /var/www/html/rpiSolax
 sudo cp solax.conf.sample solax.conf && sudo chmod 640 solax.conf
 sudo nano solax.conf                             # url=..., sn=..., log=1
 
-# config.json: přihlašování do webu (bez hesel – odkaz/kód e-mailem)
+# config.json: ntfy, bojler, wallbox, kurník, náhodný authSecret (tlačítka v ntfy)
 sudo cp config.sample.json config.json && sudo chmod 640 config.json
-sudo nano config.json                            # users = e-maily, auth.publicUrl/mailFrom, náhodný authSecret
+sudo nano config.json
 ```
 
-Přihlašovací maily odcházejí přes `/usr/bin/msmtp` (`/etc/msmtprc`, čitelný pro
-skupinu `msmtp-users`, do které patří `solax`). Kdyby mail nešel, vypíše odkaz přímo Pi:
-```bash
-cd /var/www/html/rpiSolax
-sudo -u solax php auth.php login-link <e-mail>   # přihlašovací odkaz (15 min, jednou)
-sudo -u solax php auth.php devices               # přihlášená zařízení
-```
-Zařízení a žádosti o přihlášení jsou v `logs/auth/` (sync je nepřepisuje).
+Přihlášení do webu obstarává společná služba **rpiAuth** (`/login`, vlastní
+projekt a uživatelé, role `solax:user|admin`). Solax jen načte její knihovnu
+(`config.json → rpiAuthLib`, na Pi `/var/www/html/rpiAuth/lib/client.php`)
+a pustí dál, koho rpiAuth pozná. Pool `solax` k tomu potřebuje v `open_basedir`
+`/var/www/html/rpiAuth/` a `/var/lib/rpiAuth/` a uživatel `solax` skupinu
+`rpiauth-read` – to nastavuje rpiAuth. Bez knihovny vrací Solax 503.
+Veřejné bez přihlášení zůstávají jen `?asset=` a tlačítko z ntfy `?evse=`.
 
 > Pozn.: reálné `config.json` a `solax.conf` jsou gitignored. Když je jednou
 > vytvoříš (tady i lokálně), `./sync-rpi.sh` je pak udržuje sladěné.

@@ -83,18 +83,35 @@ function fmtDur(h) {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 }
 
+// ---------- dotaz na API (přihlášení hlídá rpiAuth) ----------
+// 401 = přihlášení vypršelo nebo zařízení někdo odhlásil → na přihlašovací stránku;
+// 503 = přihlašování je chvíli nedostupné → chyba, příští obnova to zkusí znovu.
+async function apiGet(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (r.status === 401) {
+    let login = '/login?return=%2Fsolax';
+    try { const j = await r.json(); if (typeof j.login === 'string' && j.login.startsWith('/login')) login = j.login; } catch (e) { /* výchozí adresa */ }
+    location.href = login;
+    throw new Error('unauthorized');
+  }
+  if (r.status === 503) throw new Error('auth-unavailable');
+  return r.json();
+}
+
 // ---------- živé dlaždice ----------
 async function refreshCurrent() {
   let s, ev, bo, tariff, coop;
   try {
-    const r = await fetch('?api=current', { cache: 'no-store' });
-    const j = await r.json();
+    const j = await apiGet('?api=current');
     s = j.sample;
     ev = j.evse;
     bo = j.boiler;
     tariff = j.tariff;
     coop = j.coop;
-  } catch (e) { setStatus('chyba spojení', 'stale'); return; }
+  } catch (e) {
+    setStatus(e.message === 'auth-unavailable' ? 'přihlašování nedostupné' : 'chyba spojení', 'stale');
+    return;
+  }
 
   if (!s) { setStatus('zatím žádná data', 'stale'); return; }
   setStatus(s.age <= 30 ? 'živě' : `naposledy před ${s.age}s`, s.age <= 30 ? 'live' : 'stale');
@@ -503,8 +520,7 @@ async function loadSeries(range) {
   const url = '?api=series&range=' + range + anchorParam(range);
   let d;
   try {
-    const r = await fetch(url, { cache: 'no-store' });
-    d = await r.json();
+    d = await apiGet(url);
   } catch (e) { return; }
 
   const balEl = document.getElementById('balance');
@@ -670,8 +686,7 @@ async function loadDaily(range) {
   try {
     // Rok = měsíční souhrny (stejný tvar odpovědi jako denní, jen d.unit = 'month')
     const api = range === 'year' ? '?api=monthly' : '?api=daily&range=' + range;
-    const r = await fetch(api + anchorParam(range), { cache: 'no-store' });
-    d = await r.json();
+    d = await apiGet(api + anchorParam(range));
   } catch (e) { return; }
   const el = document.getElementById('chartDaily');
   const balEl = document.getElementById('balance');

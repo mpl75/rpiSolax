@@ -40,37 +40,6 @@ header h1 { font-size: 1.1rem; margin: 0; }
 .status.stale { color: var(--red); }
 .user { color: var(--muted); }
 .logout { color: var(--accent); text-decoration: none; }
-.logout-form { display: inline; margin: 0; }
-button.logout { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
-header h1 a.back { color: inherit; text-decoration: none; }
-
-/* --- stránka Zařízení (přihlášená zařízení, odhlášení) --- */
-main.devices { max-width: 640px; }
-main.devices h2 { font-size: 1rem; margin: .2rem 0 .8rem; }
-.devlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
-.devlist li {
-  display: flex;
-  align-items: center;
-  gap: .8rem;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: .6rem .8rem;
-}
-.devlist li.empty { color: var(--muted); }
-.devlist .dev { flex: 1; min-width: 0; }
-.devlist .lbl { font-weight: 600; }
-.devlist .me {
-  font-size: .7rem; font-weight: 400; color: var(--accent);
-  border: 1px solid var(--border); border-radius: 6px; padding: .05rem .4rem; margin-left: .3rem;
-}
-.devlist .who { color: var(--text); font-size: .85rem; word-break: break-all; }
-.devlist .when { color: var(--muted); font-size: .8rem; margin-top: .15rem; }
-.devlist button {
-  background: none; color: var(--red); border: 1px solid var(--border); border-radius: 8px;
-  padding: .35rem .7rem; font: inherit; font-size: .85rem; cursor: pointer;
-}
-.devnote { color: var(--muted); font-size: .8rem; margin-top: 1rem; }
 
 main { padding: 1.2rem; max-width: 1700px; margin: 0 auto; }
 

@@ -1,10 +1,7 @@
 {
   "logDir": "/var/www/html/rpiSolax/logs",
   "authSecret": "REPLACE_WITH_RANDOM_HEX  (php -r 'echo bin2hex(random_bytes(32));')",
-  "users": [
-    {"user":"admin@example.com","admin":true},
-    {"user":"family@example.com"}
-  ],
+  "rpiAuthLib": "/var/www/html/rpiAuth/lib/client.php",
   "notify": {
     "ntfy": {
       "enabled": true,
@@ -37,6 +34,5 @@
     "temp": 0,
     "rampStepS": 10,
     "checkS": 60
-  },
-  "auth": {"publicUrl":"https://example.cz/solax","mailFrom":"sender@gmail.com"}
+  }
 }

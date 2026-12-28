@@ -27,7 +27,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST="rpi"                                   # alias z ~/.ssh/config
-REMOTE="$HOST:/var/www/html/rpiSolax/"
+REMOTE_DIR="/var/www/html/rpiSolax"
+STAGE=".deploy/rpiSolax"                     # soukromá složka michala na Pi (0700)
 
 DRY=""
 if [ "${1:-}" = "-n" ] || [ "${1:-}" = "--dry-run" ]; then
@@ -35,46 +36,43 @@ if [ "${1:-}" = "-n" ] || [ "${1:-}" = "--dry-run" ]; then
   echo "=== DRY RUN — nic se nezmění ==="
 fi
 
-# Tajné soubory drž jen pro vlastníka+skupinu (lokálně; na Pi je srovná FIX).
-chmod 640 "$SCRIPT_DIR/config.json" "$SCRIPT_DIR/solax.conf" 2>/dev/null || true
-
 # Kód na Pi patří rootovi, aplikace ho jen čte: web běží v PHP-FPM poolu „solax“
-# a služby jako systémový uživatel solax. Chyba v kterékoli jiné aplikaci na Pi
-# (jiný uživatel) se ke kódu ani datům Solaxu nedostane a chyba v Solaxu kód
-# nepřepíše. Vzdálený rsync běží jako root a hned po něm se práva srovnají (FIX):
-#   kód (vše mimo logs/)  root:solax, adresáře 750, soubory 640 (skripty 750);
-#                         kořen 751 – Apache (www-data) jím jen projde k index.php,
-#                         který spouští FPM pool solax; nic nečte sám
-#   config.json, solax.conf  taky 640 – tajné, čte je jen solax přes skupinu;
-#   logs/                 solax:solax, bez práv pro ostatní – sem jediné zapisují
-#                         služby i web (CSV, stavy, logs/auth).
-# Lokální rsync na macOS je openrsync (protokol 29), proto ne --chown.
-rsync -avh --delete $DRY \
+# a služby jako systémový uživatel solax. Chyba v jiné aplikaci na Pi (jiný
+# uživatel) se ke kódu ani datům Solaxu nedostane a chyba v Solaxu kód nepřepíše.
+#   kód (vše mimo logs/)  root:solax, adresáře 750, soubory 640, *.sh 750,
+#                         kořen 751 – Apache (www-data) jím jen projde k index.php
+#   config.json, solax.conf  taky 640 – tajné, čte je jen solax přes skupinu
+#   logs/                 solax:solax 750 – sem jediné zapisují služby i web
+#
+# Dva kroky: (1) z Macu bez sudo do soukromé složky ~/.deploy/rpiSolax na Pi,
+# tam se nastaví práva; (2) na Pi rsync 3.2 jako root do docrootu s --chown.
+# Každý soubor vznikne jako dočasný rovnou jako root:solax se správnými právy
+# a teprve na konci se všechny přejmenují na místo (--delay-updates) – ani na
+# okamžik cizí vlastník, čtení pro ostatní ani napůl zapsaný soubor. (Lokální
+# rsync na macOS je openrsync bez --chown, proto přes staging.)
+ssh "$HOST" "install -d -m 0700 ~/.deploy ~/$STAGE"
+
+# krok 1 běží i při dry-run – plní jen soukromý staging, ať je výpis kroku 2 pravdivý
+rsync -rlh --delete --checksum \
   --exclude='.git/' \
   --exclude='.claude/' \
   --exclude='.DS_Store' \
   --exclude='.nova' \
-  --exclude='logs/' \
+  --exclude='/logs/' \
   --exclude='*.csv' \
   --exclude='*.csv.gz' \
   --exclude='/sync-rpi.sh' \
   --exclude='/pull-from-rpi.sh' \
   --exclude='/launchd/' \
   --exclude='/logs-from-pi/' \
-  --rsync-path='sudo rsync' \
-  "$SCRIPT_DIR/" "$REMOTE"
+  "$SCRIPT_DIR/" "$HOST:$STAGE/"
 
-# Srovnání vlastníka a práv; logs/ patří solax a ostatní do něj nevidí
-FIX='cd /var/www/html/rpiSolax &&
-  find . -path ./logs -prune -o \( ! -user root -o ! -group solax \) -print0 | xargs -0r chown root:solax &&
-  find . -path ./logs -prune -o -exec chmod u+rw,g=rX,o= {} + &&
-  chmod 751 . &&
-  chown solax:solax logs && chmod -R o= logs'
-if [ -z "$DRY" ]; then
-  ssh "$HOST" "sudo sh -c \"$FIX\""
-else
-  echo "(dry-run: práva se nesrovnávají)"
-fi
+# logs/ je v kroku 2 vyloučené, takže ho --delete nikdy nesmaže
+ssh "$HOST" "cd ~/$STAGE && find . -type d -exec chmod 0750 {} + && find . -type f -exec chmod 0640 {} + \
+  && find . -type f -name '*.sh' -exec chmod 0750 {} + && chmod 0751 . \
+  && sudo rsync -rlpogh --itemize-changes --delete --delay-updates --checksum $DRY \
+     --exclude='/logs/' --chown=root:solax ~/$STAGE/ '$REMOTE_DIR/' \
+  && { [ -n '$DRY' ] || sudo sh -c 'chown solax:solax $REMOTE_DIR/logs && chmod 0750 $REMOTE_DIR/logs'; }"
 
 echo
 echo "Hotovo. (Pozn.: služby se nerestartovaly – při změně solax.sh / systemd uniti restartuj ručně.)"

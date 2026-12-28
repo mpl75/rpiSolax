@@ -17,8 +17,7 @@ Reads real-time data straight from the inverter's local API
 | `alerts.php` | Health checks every 5 min (systemd timer) → push via ntfy on change: logger outage (inverter, wallbox, boiler), coop bulb unreachable, inverter/wallbox fault, zero PV during the day, backup not running. |
 | `lib.php` | Shared helpers (tail-reading CSV, `solax.conf` parser) for the PHP entry points. |
 | `solax-aggregate.sh` | Daily job: condenses raw ~5 s logs older than a day into ~10-min records and gzips the rest. |
-| `index.php` + `assets/` | Web dashboard: current values + history charts (uPlot), login-protected. |
-| `auth.php` | Passwordless login: e-mailed one-time link + 6-digit code (sent via msmtp), every logged-in device kept in `logs/auth/devices.json` and revocable on the "Zařízení" page (admin sees all users). CLI: `login-link <e-mail>` prints a login link if mail is down, `devices` lists devices. |
+| `index.php` + `assets/` | Web dashboard: current values + history charts (uPlot). Login is the shared rpiAuth service (`/login`); the dashboard only checks it (`config.json → rpiAuthLib`). |
 | `systemd/` | Units to run the logger and the daily aggregation on the Pi. |
 | `deploy/` | Raspberry Pi / Apache setup guide + vhost snippet. |
 | `sync-rpi.sh` | One-way mirror of this folder to the Pi (deploy). |
@@ -32,7 +31,7 @@ from the samples:
 
 ```bash
 cp solax.conf.sample solax.conf          # inverter IP, serial, string peaks, log on/off
-cp config.sample.json config.json        # web dashboard users (e-mails) + auth (publicUrl, mailFrom) + authSecret
+cp config.sample.json config.json        # ntfy, boiler, wallbox, coop, authSecret, rpiAuthLib
 ```
 
 Edit `solax.conf`:

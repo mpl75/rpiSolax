@@ -212,7 +212,7 @@ function evseTile(e, tariff) {
   const badge = stale ? 'Offline'
     : (EVSE_STATE[e.state] ?? '?') + (charging && phases ? ` · ${phases}f` : '');
   const amps = charging ? `<span class="htemp">${maxA.toFixed(1).replace('.', ',')} / ${Math.round(e.maxCurrent)} A</span>` : '';
-  // s řízením podle HDO je první řádek „zastaví / pozastaveno do / povoleno do" a z nabíjení
+  // s řízením podle HDO je první řádek „vypne / zapne / povoleno do" a z nabíjení
   // zůstane jen energie; bez řízení jako dřív energie + čas nabíjení / začátek posledního
   const ctl = stale ? '' : evseControlTxt(e.control, tariff);
   const energy = charging ? `<span>nabito <b>${kWh(e.sessionEnergy).n}</b> kWh</span>`
@@ -321,8 +321,7 @@ function boilerPlan(p) {
 function evseControlTxt(c, tariff) {
   if (!c || !c.enabled || !tariff) return '';
   if (c.overrideUntil > Date.now() / 1000) return `<span>povoleno do <b>${planTime(c.overrideUntil)}</b></span>`;
-  return tariff.on ? `<span>zastaví <b>${planTime(tariff.next)}</b></span>`
-    : `<span>pozastaveno do <b>${planTime(tariff.next)}</b></span>`;
+  return `<span>${tariff.on ? 'vypne' : 'zapne'} <b>${planTime(tariff.next)}</b></span>`;
 }
 
 const bar = (v, max) => Math.max(0, Math.min(100, ((v || 0) / max) * 100)).toFixed(0);

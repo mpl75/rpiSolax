@@ -255,7 +255,7 @@ final class EvseControl {
             $this->verifyAt   = $now + self::VERIFY_AFTER_S;
             if (!$allowed) $this->guardAt = $now;
             if (!$allowed && $charging) {
-                $this->ask($seq, $highEnd, $now, 'Nabíjení zastaveno',
+                $this->ask($seq, $highEnd, $now, 'Nabíjení vypnuto',
                     'Je vysoký tarif, auto se začne nabíjet v ' . $this->fmt($highEnd, $now) . '.');
             }
         } elseif ($this->verifyAt && $now >= $this->verifyAt) {
@@ -268,7 +268,7 @@ final class EvseControl {
             $write(self::REG_COMMAND, 3);
             fwrite(STDERR, "evse.php: nabíjení bez povolení ve vysokém tarifu – zastavuji\n");
             if ($this->askedSeq !== $seq) {
-                $this->ask($seq, $highEnd, $now, 'Nabíjení zastaveno',
+                $this->ask($seq, $highEnd, $now, 'Nabíjení vypnuto',
                     'Je vysoký tarif, auto se začne nabíjet v ' . $this->fmt($highEnd, $now) . '.');
             }
         }
@@ -279,7 +279,7 @@ final class EvseControl {
             $this->st['warned'] = $highStart;
             $this->save();
             $this->ask($seq, $highEnd, $now, 'Blíží se vysoký tarif',
-                'V ' . $this->fmt($highStart, $now) . ' se nabíjení auta zastaví a pokračuje v '
+                'V ' . $this->fmt($highStart, $now) . ' se nabíjení auta vypne a zapne v '
                 . $this->fmt($highEnd, $now) . '.');
         }
 

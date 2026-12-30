@@ -13,6 +13,9 @@
 #   - SoC, teploty, kapacita     -> průměr
 #   - selfSufficiencyRate        -> průměr
 #   - inverterMode, batteryMode  -> poslední hodnota (stav)
+#   - napětí, proudy, frekvence, teploty článků, limity proudů -> průměr
+#   - celkové (lifetime) součty  -> poslední hodnota
+#   Starší soubory mají jen prvních 22 sloupců – nové sloupce pak zůstanou prázdné.
 # Wallbox:
 #   - výkony, proudy, napětí, teplota                       -> průměr
 #   - stav, energie/začátek/délka nabití, celkem kWh, max A -> poslední hodnota
@@ -26,18 +29,19 @@ source "$SCRIPT_DIR/solax.conf"
 logdir=${logdir:-$SCRIPT_DIR/logs}
 keepDays=${keepDays:-1}   # kolik celých předešlých dní nechat v 5s granularitě
 
-HEADER="timestamp,pv1Power,pv2Power,totalPower,totalProduction,totalProductionInclBatt,feedInPower,totalGridIn,totalGridOut,load,batteryPower,totalChargedIn,totalChargedOut,batterySoC,batteryCap,batteryTemp,inverterTemp,inverterPower,totalConsumption,selfSufficiencyRate,inverterMode,batteryMode"
+HEADER="timestamp,pv1Power,pv2Power,totalPower,totalProduction,totalProductionInclBatt,feedInPower,totalGridIn,totalGridOut,load,batteryPower,totalChargedIn,totalChargedOut,batterySoC,batteryCap,batteryTemp,inverterTemp,inverterPower,totalConsumption,selfSufficiencyRate,inverterMode,batteryMode,gridVoltageL1,gridVoltageL2,gridVoltageL3,gridCurrentL1,gridCurrentL2,gridCurrentL3,gridFrequency,pv1Voltage,pv2Voltage,pv1Current,pv2Current,batteryVoltage,batteryCurrent,cellVoltageMax,cellVoltageMin,cellTempMax,cellTempMin,chargeCurrentLimit,dischargeCurrentLimit,lifetimeYield,lifetimeGridOut,lifetimeGridIn"
+# musí sedět s LOG_HEADER v solax.sh
 # musí sedět s EVSE_HEADER v evse.php
 EVSE_HEADER="timestamp,power,powerL1,powerL2,powerL3,currentL1,currentL2,currentL3,voltageL1,voltageL2,voltageL3,state,sessionEnergy,sessionStart,sessionDuration,totalEnergy,temp,maxCurrent"
 # musí sedět s BOILER_HEADER v boiler.php
 BOILER_HEADER="timestamp,power,current,voltage,switch,addEle,totalEnergy"
 
-# --- střídač (22 sloupců) ---
+# --- střídač (44 sloupců; soubory do 2026-12-30 jen 22) ---
 AWK_INVERTER='
   function round(x){ return (x>=0) ? int(x+0.5) : -int(-x+0.5) }
-  function flush(){
+  function flush(   i, ext){
     if (n==0) return
-    printf "%d,%d,%d,%d,%s,%s,%d,%s,%s,%d,%d,%s,%s,%d,%.1f,%d,%d,%d,%s,%d,%s,%s\n",
+    printf "%d,%d,%d,%d,%s,%s,%d,%s,%s,%d,%d,%s,%s,%d,%.1f,%d,%d,%d,%s,%d,%s,%s",
       cur,
       round(s2/n), round(s3/n), round(s4/n),
       l5, l6,
@@ -50,9 +54,23 @@ AWK_INVERTER='
       l19,
       round(s20/n),
       l21, l22
-    n=0; s2=s3=s4=s7=s10=s11=s14=s15=s16=s17=s18=s20=0
+    # sloupce 23–41: průměr jen z řádků, které je mají; 42–44: poslední hodnota
+    ext = ""
+    for (i=23; i<=41; i++) ext = ext "," (m>0 ? sprintf(fmt[i], e[i]/m) : "")
+    for (i=42; i<=44; i++) ext = ext "," (m>0 ? le[i] : "")
+    print ext
+    n=0; m=0; s2=s3=s4=s7=s10=s11=s14=s15=s16=s17=s18=s20=0
+    for (i=23; i<=41; i++) e[i]=0
   }
-  BEGIN { print hdr }
+  BEGIN {
+    print hdr
+    for (i=23; i<=28; i++) fmt[i]="%.1f"     # napětí a proudy sítě
+    fmt[29]="%.2f"                           # frekvence
+    for (i=30; i<=33; i++) fmt[i]="%.1f"     # napětí a proudy PV
+    fmt[34]="%.2f"; fmt[35]="%.2f"           # napětí a proud baterie
+    fmt[36]="%.3f"; fmt[37]="%.3f"           # napětí článků
+    for (i=38; i<=41; i++) fmt[i]="%.1f"     # teploty článků, limity proudů
+  }
   NR==1 { next }                 # přeskoč hlavičku vstupu
   NF<22 { next }                 # ochrana proti useknutým řádkům
   {
@@ -62,6 +80,11 @@ AWK_INVERTER='
     s2+=$2; s3+=$3; s4+=$4; s7+=$7; s10+=$10; s11+=$11
     s14+=$14; s15+=$15; s16+=$16; s17+=$17; s18+=$18; s20+=$20
     l5=$5; l6=$6; l8=$8; l9=$9; l12=$12; l13=$13; l19=$19; l21=$21; l22=$22
+    if (NF>=44 && $44!="") {
+      m++
+      for (i=23; i<=41; i++) e[i]+=$i
+      for (i=42; i<=44; i++) le[i]=$i
+    }
   }
   END { flush() }
 '

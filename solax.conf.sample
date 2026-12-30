@@ -13,6 +13,9 @@ batteryMinSoC=15
 log=0
 # Kam ukládat logy (výchozí: <složka skriptu>/logs). Na Pi typicky:
 #logdir=/var/www/html/rpiSolax/logs
+# rawDump=1: jednou za minutu ulož celé pole Data[] do logs/raw-data/RRRR-MM-DD.jsonl
+# (jen dočasně při hledání nezmapovaných buněk, ~1,7 MB/den)
+rawDump=0
 
 # --- Wallbox Solax X3-HAC (evse.php, Modbus TCP port 502; řízení podle HDO viz config.json → evse.control) ---
 # IP wallboxu (pevná rezervace v DHCP) a Modbus unit ID (HAC: 1)

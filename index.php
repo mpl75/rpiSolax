@@ -27,6 +27,9 @@ const FIELDS = [
     'load', 'batteryPower', 'totalChargedIn', 'totalChargedOut', 'batterySoC',
     'batteryCap', 'batteryTemp', 'inverterTemp', 'inverterPower', 'totalConsumption',
     'selfSufficiencyRate', 'inverterMode', 'batteryMode',
+    // Od 2026-12-30 má CSV za těmito 22 sloupci dalších 22 (napětí, proudy, články
+    // baterie, celkové součty – viz LOG_HEADER v solax.sh). Web je zatím nepotřebuje,
+    // a tak je ani neposílá (dvojnásobná odpověď pro grafy by zdržovala hlavně mobil).
 ];
 
 // Denní čítače střídače (kWh od půlnoci) – sčítají se do souhrnů Týden/Měsíc/Rok.
